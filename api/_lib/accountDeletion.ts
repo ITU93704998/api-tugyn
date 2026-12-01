@@ -421,6 +421,9 @@ export const excluirConta = async (
   // consultam pela API, que lê este registro na hora). Se o delete falhar, a etapa falha e a exclusão para aqui.
   await etapa("departamento-medico", () => db.doc(`departamentoMedico/${uid}`).delete().then(() => undefined));
 
+  // Mercado da Bola: a escolha de aparecer, os valores e os dias (um documento por pessoa, gravado só pelo servidor).
+  await etapa("mercado", () => db.doc(`mercado/${uid}`).delete().then(() => undefined));
+
   await etapa("perfil", async () => {
     // Todas as reservas de username deste uid (não depende de o perfil ainda existir).
     const reservas = await db.collection("usernames").where("uid", "==", uid).get();

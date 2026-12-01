@@ -17,12 +17,16 @@ export interface Estatisticas {
   assistencias: number;
   jogos: number;
   vitorias: number;
+  jogosComoGoleiro: number;
+  golsSofridosComoGoleiro: number;
+  jogosSemSofrerGol: number;
+  defesasComoGoleiro: number;
   /** Turmas de que participa (ativas e encerradas). */
   turmas: number;
   /** Só as ativas: é o número que o card mostra. */
   turmasAtivas: number;
   /** Soma da temporada atual (`participantes/{uid}.temporadas[chave]`, gravado pelo app ao enviar a partida). */
-  temporada: { chave: string; gols: number; assistencias: number; jogos: number };
+  temporada: { chave: string; gols: number; assistencias: number; jogos: number; jogosComoGoleiro: number; golsSofridosComoGoleiro: number; jogosSemSofrerGol: number; defesasComoGoleiro: number };
 }
 
 /** Meses de cada temporada: o MESMO valor do app (`MESES_POR_TEMPORADA` em `partidasFiltro.ts`). */
@@ -60,9 +64,13 @@ export const somarEstatisticas = (turmas: Dados[], participantes: Dados[], agora
     assistencias: 0,
     jogos: 0,
     vitorias: 0,
+    jogosComoGoleiro: 0,
+    golsSofridosComoGoleiro: 0,
+    jogosSemSofrerGol: 0,
+    defesasComoGoleiro: 0,
     turmas: 0,
     turmasAtivas: 0,
-    temporada: { chave, gols: 0, assistencias: 0, jogos: 0 },
+    temporada: { chave, gols: 0, assistencias: 0, jogos: 0, jogosComoGoleiro: 0, golsSofridosComoGoleiro: 0, jogosSemSofrerGol: 0, defesasComoGoleiro: 0 },
   };
   turmas.forEach((turma, i) => {
     const p = participantes[i];
@@ -73,11 +81,19 @@ export const somarEstatisticas = (turmas: Dados[], participantes: Dados[], agora
     total.assistencias += numero(p.assistencias);
     total.jogos += numero(p.jogos);
     total.vitorias += numero(p.vitorias);
+    total.jogosComoGoleiro += numero(p.jogosComoGoleiro);
+    total.golsSofridosComoGoleiro += numero(p.golsSofridosComoGoleiro);
+    total.jogosSemSofrerGol += numero(p.jogosSemSofrerGol);
+    total.defesasComoGoleiro += numero(p.defesasComoGoleiro);
     const temporadas = p.temporadas as Record<string, Dados> | undefined;
     const t = temporadas && typeof temporadas === "object" ? temporadas[chave] : null;
     total.temporada.gols += numero(t?.gols);
     total.temporada.assistencias += numero(t?.assistencias);
     total.temporada.jogos += numero(t?.jogos);
+    total.temporada.jogosComoGoleiro += numero(t?.jogosComoGoleiro);
+    total.temporada.golsSofridosComoGoleiro += numero(t?.golsSofridosComoGoleiro);
+    total.temporada.jogosSemSofrerGol += numero(t?.jogosSemSofrerGol);
+    total.temporada.defesasComoGoleiro += numero(t?.defesasComoGoleiro);
   });
   return total;
 };

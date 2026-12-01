@@ -762,10 +762,12 @@ test('meus próximos jogos e estatísticas do atleta (cache de 1 h; até 6 h se 
  const{db,id,jogos}=await iniciado();
  const p=await S.proximosJogosCT(db,'a');assert.equal(p.jogos.length,2);assert.ok(p.jogos.every(j=>j.campeonatoId===id&&(j.casa.timeId==='a_1'||j.fora.timeId==='a_1')));
  const j1=jogos.find(j=>j.casa==='a_1'||j.fora==='a_1');
- await S.resultadoCT(db,'org',V(j1,{campeonatoId:id,jogoId:j1.id,golsCasa:j1.casa==='a_1'?2:1,golsFora:j1.casa==='a_1'?1:2,gols:{a:2},amarelos:{a:1}}),NOW);
+ await S.resultadoCT(db,'org',V(j1,{campeonatoId:id,jogoId:j1.id,golsCasa:j1.casa==='a_1'?2:1,golsFora:j1.casa==='a_1'?1:2,gols:{a:2},amarelos:{a:1},goleiros:{a_1:'a'}}),NOW);
  assert.equal((await S.proximosJogosCT(db,'a')).jogos.length,1);
  const e=await S.estatisticasAtletaCT(db,'b',{uid:'a'},NOW);
- assert.deepEqual(JSON.parse(JSON.stringify(e.estatisticas)),{campeonatos:1,jogos:1,gols:2,assistencias:0,amarelos:1,vermelhos:0,titulos:0});
+ assert.deepEqual(JSON.parse(JSON.stringify(e.estatisticas)),{campeonatos:1,jogos:1,gols:2,assistencias:0,amarelos:1,vermelhos:0,titulos:0,jogosNoGol:1,golsSofridos:1,jogosSemSofrer:0});
+ const noTime=e.porTime.find(t=>t.timeId==='a_1');
+ assert.deepEqual([noTime.jogosNoGol,noTime.golsSofridos,noTime.jogosSemSofrer,noTime.amarelos],[1,1,0,1],'goleiro e cartões também por time');
  db.data.delete('campeonatosTimes/'+id);
  assert.equal((await S.estatisticasAtletaCT(db,'b',{uid:'a'},NOW+1000)).estatisticas.gols,2,'cache');
  // Apagar o campeonato não aparece na conferência barata: vale até o limite de 6 h, depois recalcula.
@@ -844,7 +846,7 @@ test('cards de 1 h a 6 h: a conferência sem mudança vale 5 min para os próxim
 });
 test('cards de 1 h a 6 h: cálculo antigo (sem a lista de turmas) ou conferência que falha recalculam, como antes',async()=>{
  const{db}=await iniciado();
- db.data.set('estatisticasAtletasCT/a',{estatisticas:{campeonatos:9},calculadoEm:NOW-2*3600000,versao:2});
+ db.data.set('estatisticasAtletasCT/a',{estatisticas:{campeonatos:9},calculadoEm:NOW-2*3600000,versao:3});
  assert.equal((await S.estatisticasAtletaCT(db,'b',{uid:'a'},NOW)).calculadoEm,NOW,'sem turmasContadas');
  db.data.get('estatisticasAtletasCT/a').calculadoEm=NOW-2*3600000;
  const old=Query.prototype.get;Query.prototype.get=async function(){if(this.path==='**/resumo'&&this.filters.some(([k])=>k==='atualizadoEm'))throw Error('índice ausente');return old.call(this);};
@@ -905,7 +907,7 @@ test('revalidação: sem resultado anterior e outro pedido calculando, espera em
 test('revalidação: outro pedido terminou entre a leitura e a reserva: usa o resultado dele',async()=>{
  const{db}=await iniciado();
  db.data.set('estatisticasAtletasCT/a',{estatisticas:{campeonatos:1},calculadoEm:NOW-2*3600000});
- const real=db.runTransaction.bind(db);db.runTransaction=fn=>{db.data.set('estatisticasAtletasCT/a',{estatisticas:{campeonatos:5},calculadoEm:NOW,versao:2});return real(fn);};
+ const real=db.runTransaction.bind(db);db.runTransaction=fn=>{db.data.set('estatisticasAtletasCT/a',{estatisticas:{campeonatos:5},calculadoEm:NOW,versao:3});return real(fn);};
  assert.equal((await S.estatisticasAtletaCT(db,'b',{uid:'a'},NOW)).estatisticas.campeonatos,5);
 });
 test('revalidação: busca continua pelo cursor além da janela de 100',async()=>{
@@ -1251,6 +1253,19 @@ function campeonatoDaTurma() {
   return c;
 }
 
+test('goleiro do jogo: opcional, só atleta inscrito pelo próprio time, fica no jogo e some no W.O.',()=>{
+ const ins=inscritos(4),ordem=ins.map(i=>i.timeId),{jogos}=D.gerarJogosCT('mata',ordem),j=Object.values(jogos)[0],camp={formato:'mata',ordem,grupos:{}};
+ const gc=ins.find(i=>i.timeId===j.casa).jogadores[0].id,gf=ins.find(i=>i.timeId===j.fora).jogadores[0].id;
+ assert.throws(()=>D.registrarResultadoCT(camp,ins,jogos,j.id,V(j,{golsCasa:1,golsFora:0,goleiros:{[j.casa]:gf}})),/inscrito pelo time/);
+ assert.throws(()=>D.registrarResultadoCT(camp,ins,jogos,j.id,V(j,{golsCasa:1,golsFora:0,goleiros:{outro_1:gc}})),/não está neste jogo/);
+ assert.throws(()=>D.registrarResultadoCT(camp,ins,jogos,j.id,V(j,{golsCasa:1,golsFora:0,goleiros:[gc]})),/Goleiros inválidos/);
+ const r=D.registrarResultadoCT(camp,ins,jogos,j.id,V(j,{golsCasa:2,golsFora:1,goleiros:{[j.casa]:gc,[j.fora]:''}}));
+ assert.deepEqual(r.jogos[j.id].goleiros,{[j.casa]:gc});
+ // Sem goleiro informado: mapa vazio; W.O. não guarda goleiro.
+ assert.deepEqual(D.registrarResultadoCT(camp,ins,jogos,j.id,V(j,{golsCasa:1,golsFora:0})).jogos[j.id].goleiros,{});
+ assert.deepEqual(D.registrarResultadoCT(camp,ins,jogos,j.id,V(j,{wo:j.casa,goleiros:{[j.casa]:gc}})).jogos[j.id].goleiros,{});
+});
+
 test('cards do perfil: amistosos (time atual e ex-time), campeonatos da turma e time do card', async () => {
   const x = await cenario();
   x.db.data.set('times/a_1/resumo/geral', { jogadores: { a: { nome: 'A', gols: 3 }, b: { nome: 'B', gols: 1 } } }); // resumo antigo, sem a lista
@@ -1268,6 +1283,8 @@ test('cards do perfil: amistosos (time atual e ex-time), campeonatos da turma e 
   assert.deepEqual(JSON.parse(JSON.stringify(r.campeonatosTurma)), { campeonatos: 1, gols: 3, assistencias: 0, jogos: 2 });
   assert.equal(r.timeDoCard, 'a_1'); assert.equal(r.timeDoCardEscolhido, null);
   assert.ok(x.db.data.get('times/a_1/resumo/geral').artilheirosIds, 'resumo antigo ganha a lista de artilheiros');
+  // Números por time já vêm com cartões e goleiro (zerados aqui); ex-time não tem posição.
+  assert.equal(atual.amarelos, 0); assert.equal(atual.jogosNoGol, 0); assert.equal(ex.posicao, null);
   // Ex-time não pode ser o time do card; voltar ao automático pode.
   await assert.rejects(S.timeDoCardEscolherCT(x.db, 'a', { timeId: 'z_9' }), /não está mais/);
   await S.timeDoCardEscolherCT(x.db, 'a', { timeId: 'a_1' });
@@ -1282,13 +1299,25 @@ test('cards do perfil: amistosos (time atual e ex-time), campeonatos da turma e 
   assert.equal((await S.estatisticasAtletaCT(x.db, 'b', { uid: 'a' }, NOW + 1000)).campeonatosTurma, null);
 });
 
+test('cards do perfil: posição no time do card é a que o dono definiu (modalidade principal) e atualiza ao escolher o time', async () => {
+  const x = await cenario();
+  const t = x.db.data.get('times/a_1');
+  t.modalidade = 'futsal'; t.camisas = { ...(t.camisas ?? {}), a: { numero: 1, posicoes: { futsal: 'goleiro', society: 'zagueiro' } } };
+  let r = await S.estatisticasAtletaCT(x.db, 'a', {}, NOW);
+  assert.equal(r.porTime.find((p) => p.timeId === 'a_1').posicao, 'goleiro');
+  t.camisas.a = { numero: 1, posicao: 'treinador' };
+  await S.timeDoCardEscolherCT(x.db, 'a', { timeId: 'a_1' });
+  r = await S.estatisticasAtletaCT(x.db, 'a', {}, NOW + 1000);
+  assert.equal(r.porTime.find((p) => p.timeId === 'a_1').posicao, 'treinador', 'escolher o time atualiza a posição sem recalcular');
+});
+
 test('cards do perfil: o cálculo guardado no formato antigo é refeito; a escolha do time continua', async () => {
   const x = await cenario();
   x.db.data.set('estatisticasAtletasCT/a', { estatisticas: { campeonatos: 9 }, calculadoEm: NOW, timeDoCard: 'a_1' });
   const r = await S.estatisticasAtletaCT(x.db, 'a', {}, NOW + 1000);
   assert.equal(r.estatisticas.campeonatos, 0, 'recalculado');
   assert.equal(r.timeDoCardEscolhido, 'a_1');
-  assert.equal(x.db.data.get('estatisticasAtletasCT/a').versao, 2);
+  assert.equal(x.db.data.get('estatisticasAtletasCT/a').versao, 3);
 });
 
 test('cards do perfil: amistosos além do limite ficam marcados como parciais', async () => {

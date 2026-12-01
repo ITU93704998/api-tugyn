@@ -16,6 +16,7 @@ import { handleAdminSistema } from "./_lib/adminSistema";
 import { handleAdminSuporte } from "./_lib/adminSuporte";
 import { handleAdminCustos } from "./_lib/custos";
 import { handleRelato } from "./_lib/relatos";
+import { handleTransferenciaPartida } from "./_lib/transferenciaPartida";
 import { getFirebaseApp } from "./_lib/auth";
 import { CONFIG_PADRAO, aplicarConfigRemota, lerConfig } from "./_lib/sistema";
 import { compareVersions, isValidVersion, parsePlatform, resolvePolicy } from "./_lib/version";
@@ -53,6 +54,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   // Ferramentas de suporte (turmas, sessões, exclusões, caixa de relatos) e custos/cotas: só administradores.
   if (req.query?.resource === "suporte") return handleAdminSuporte(req, res);
   if (req.query?.resource === "custos") return handleAdminCustos(req, res);
+  // Passar partida offline para outro celular por QR code (sem login; dados já criptografados no aparelho).
+  if (req.query?.resource === "transferir-partida") return handleTransferenciaPartida(req, res);
   // Relato de problema enviado pelo app (com login).
   if (req.query?.resource === "relato") return handleRelato(req, res);
   // Pedido de revisão de conta suspensa (app e site, SEM login: a conta suspensa não entra).

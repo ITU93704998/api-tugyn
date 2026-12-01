@@ -209,6 +209,8 @@ export interface JogoCT extends JogoCampeonato {
   /** Cartões do jogo por atleta: amarelos (1 ou 2; 2 no mesmo jogo = expulsão) e vermelhos (1). */
   amarelos?: Record<string, number>;
   vermelhos?: Record<string, number>;
+  /** Quem jogou no gol de cada time (timeId → atleta). Opcional: sem ele, o jogo não entra nos números de goleiro. */
+  goleiros?: Record<string, string>;
   /** Quando o resultado foi lançado pela primeira vez (conta o prazo de correção do mesário). */
   lancadoEm?: number | null;
   /** Histórico das correções do resultado, da mais antiga à mais recente (no máximo MAX_CORRECOES_CT). */
@@ -339,6 +341,21 @@ export function registrarResultadoCT(camp: Dados, inscricoes: InscricaoCT[], jog
     const nome = inscricoes.flatMap((i) => i.jogadores).find((a) => a.id === comSuspenso.atletaId)?.nome ?? "Um atleta";
     throw new RecusaCT(409, `${nome} está suspenso neste jogo e não pode ter gols, assistências ou cartões.`, "atleta_suspenso");
   }
+  // Goleiro de cada time (opcional): um atleta inscrito por aquele time e que não cumpre suspensão neste jogo.
+  const goleiros: Record<string, string> = {};
+  if (!wo && body.goleiros != null) {
+    exigirCT(typeof body.goleiros === "object" && !Array.isArray(body.goleiros), "Goleiros inválidos.");
+    const pedidos = Object.entries(objetoCT(body.goleiros));
+    exigirCT(pedidos.length <= 2, "Goleiros inválidos.");
+    for (const [timeId, atleta] of pedidos) {
+      if (atleta == null || atleta === "") continue;
+      exigirCT(timeId === j.casa || timeId === j.fora, "Goleiro de um time que não está neste jogo.");
+      const elenco = inscricoes.find((i) => i.timeId === timeId)?.jogadores ?? [];
+      exigirCT(typeof atleta === "string" && elenco.some((a) => a.id === atleta), "O goleiro precisa estar inscrito pelo time.");
+      if (suspensosAqui.some((s) => s.atletaId === atleta)) throw new RecusaCT(409, "Atleta suspenso neste jogo não pode ser o goleiro.", "atleta_suspenso");
+      goleiros[timeId] = atleta as string;
+    }
+  }
   for (const [timeId, total] of [[j.casa, golsCasa], [j.fora, golsFora]] as const) {
     const elenco = inscricoes.find((i) => i.timeId === timeId)?.jogadores ?? [];
     exigirCT(elenco.reduce((s, a) => s + Number(gols[a.id] ?? 0), 0) <= total && elenco.reduce((s, a) => s + Number(assistencias[a.id] ?? 0), 0) <= total, "Gols ou assistências dos atletas ultrapassam o placar do time.");
@@ -347,7 +364,7 @@ export function registrarResultadoCT(camp: Dados, inscricoes: InscricaoCT[], jog
   const mesmoMapa = (a: unknown, b: unknown) => JSON.stringify(Object.entries(objetoCT(a)).filter(([, n]) => n !== 0).sort()) === JSON.stringify(Object.entries(objetoCT(b)).filter(([, n]) => n !== 0).sort());
   // Resposta perdida não transforma o retry de um resultado já salvo em erro de fase fechada.
   if (j.golsCasa === golsCasa && j.golsFora === golsFora && JSON.stringify(j.penaltis) === JSON.stringify(penaltis) && mesmoMapa(j.gols, gols) && mesmoMapa(j.assistencias, assistencias)
-    && mesmoMapa(j.amarelos, amarelos) && mesmoMapa(j.vermelhos, vermelhos) && (j.wo ?? null) === wo) {
+    && mesmoMapa(j.amarelos, amarelos) && mesmoMapa(j.vermelhos, vermelhos) && mesmoMapa(j.goleiros, goleiros) && (j.wo ?? null) === wo) {
     return { jogos: jogosAntes, campeaoTimeId: typeof camp.campeaoTimeId === "string" ? camp.campeaoTimeId : null, classificacao: tabelaCT(inscricoes, jogosAntes, sorteio, grupos) };
   }
   // Formulário aberto sobre outra versão do jogo (placar salvo ou corrigido em outro aparelho): não sobrescreve sem ver.
@@ -358,7 +375,7 @@ export function registrarResultadoCT(camp: Dados, inscricoes: InscricaoCT[], jog
   const base = baseDo(inscricoes, jogosAntes, sorteio);
   const alterado = aplicarResultado(base, jogoId, { golsCasa, golsFora, penaltis, gols: gols as Record<string, number>, assistencias: assistencias as Record<string, number> });
   let jogos = Object.fromEntries(Object.entries(alterado.jogos).map(([id, x]) => [id, { ...jogosAntes[id], ...x, status: temResultado(x) ? "finalizado" as const : "pendente" as const }])) as Record<string, JogoCT>;
-  jogos[jogoId] = { ...jogos[jogoId], wo, amarelos: amarelos as Record<string, number>, vermelhos: vermelhos as Record<string, number> };
+  jogos[jogoId] = { ...jogos[jogoId], wo, amarelos: amarelos as Record<string, number>, vermelhos: vermelhos as Record<string, number>, goleiros };
   const classificacao = tabelaCT(inscricoes, jogos, sorteio, grupos);
   if (camp.formato === "grupos_mata" && !jogos.final && Object.values(jogos).every(temResultado)) {
     // Cruzamento A1 x B2, B1 x A2 (e C/D). A ordem de sementes evita reencontro antes da final.

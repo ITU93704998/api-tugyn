@@ -28,7 +28,10 @@ const TETO_MS = 35 * HORA_MS;
 const PARTIDA_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const DIA_DO_JOGO = /^\d{4}-\d{2}-\d{2}$/;
 const TEMPORADA = /^t\d{4}_[1-6]$/;
-const CAMPOS_RESUMO = ["jogos", "gols", "assistencias"] as const;
+const CAMPOS_RESUMO = [
+  "jogos", "gols", "assistencias",
+  "jogosComoGoleiro", "golsSofridosComoGoleiro", "jogosSemSofrerGol", "defesasComoGoleiro",
+] as const;
 
 export interface JogadorDoc {
   id: string;
@@ -40,6 +43,10 @@ export interface JogadorDoc {
   nivelHabilidade: number;
   vezesJogadas: number;
   timeJogando: number;
+  jogosComoGoleiro: number;
+  golsSofridosComoGoleiro: number;
+  jogosSemSofrerGol: number;
+  defesasComoGoleiro: number;
 }
 
 export interface PartidaEnviada {
@@ -95,13 +102,24 @@ export const parsePartidaEnviada = (body: Dados): { ok: true; value: PartidaEnvi
     const nome = texto(j.nomeJogador, 80) || "jogador";
     if (!statValido(j.gols_partida)) return recusa(`Gols inválidos para ${nome}. Use números inteiros de 0 a ${MAX_STAT_POR_PARTIDA}.`);
     if (!statValido(j.assistencias)) return recusa(`Assistências inválidas para ${nome}. Use números inteiros de 0 a ${MAX_STAT_POR_PARTIDA}.`);
+    for (const [label, value] of [
+      ["jogos como goleiro", j.jogosComoGoleiro],
+      ["gols sofridos", j.golsSofridosComoGoleiro],
+      ["jogos sem sofrer gols", j.jogosSemSofrerGol],
+      ["defesas", j.defesasComoGoleiro],
+    ] as const) {
+      if (!statValido(value)) return recusa(`${label} inválidos para ${nome}. Use números inteiros de 0 a ${MAX_STAT_POR_PARTIDA}.`);
+    }
   }
   const jogadores = normalizarJogadores(brutos);
   if (jogadores.length === 0) return recusa("Nenhum jogador da turma nesta partida.");
   if (jogadores.length > MAX_JOGADORES_PARTIDA) return recusa(`A partida pode ter até ${MAX_JOGADORES_PARTIDA} jogadores da turma.`);
   // Somados, os números de quem aparece repetido também não passam do limite por jogador.
-  if (jogadores.some((j) => j.gols_partida > MAX_STAT_POR_PARTIDA || j.assistencias > MAX_STAT_POR_PARTIDA)) {
-    return recusa(`Cada jogador pode ter até ${MAX_STAT_POR_PARTIDA} gols e ${MAX_STAT_POR_PARTIDA} assistências por partida.`);
+  if (jogadores.some((j) =>
+    j.gols_partida > MAX_STAT_POR_PARTIDA || j.assistencias > MAX_STAT_POR_PARTIDA ||
+    j.jogosComoGoleiro > MAX_STAT_POR_PARTIDA || j.golsSofridosComoGoleiro > MAX_STAT_POR_PARTIDA ||
+    j.jogosSemSofrerGol > MAX_STAT_POR_PARTIDA || j.defesasComoGoleiro > MAX_STAT_POR_PARTIDA)) {
+    return recusa(`Cada jogador pode ter até ${MAX_STAT_POR_PARTIDA} em cada estatística por partida.`);
   }
 
   const jpt = p.jogadoresPorTime;
@@ -151,6 +169,10 @@ export const normalizarJogadores = (jogadores: Dados[]): JogadorDoc[] => {
     if (existente) {
       existente.gols_partida += numero(j.gols_partida);
       existente.assistencias += numero(j.assistencias);
+      existente.jogosComoGoleiro += numero(j.jogosComoGoleiro);
+      existente.golsSofridosComoGoleiro += numero(j.golsSofridosComoGoleiro);
+      existente.jogosSemSofrerGol += numero(j.jogosSemSofrerGol);
+      existente.defesasComoGoleiro += numero(j.defesasComoGoleiro);
       continue;
     }
     porParticipante.set(participanteId, {
@@ -163,6 +185,10 @@ export const normalizarJogadores = (jogadores: Dados[]): JogadorDoc[] => {
       nivelHabilidade: typeof j.nivelHabilidade === "number" && Number.isFinite(j.nivelHabilidade) && j.nivelHabilidade >= 0 && j.nivelHabilidade <= 10 ? j.nivelHabilidade : 3,
       vezesJogadas: inteiroEntre(j.vezesJogadas, 0, 10_000, 0),
       timeJogando: inteiroEntre(j.timeJogando, 0, 100, 1),
+      jogosComoGoleiro: numero(j.jogosComoGoleiro),
+      golsSofridosComoGoleiro: numero(j.golsSofridosComoGoleiro),
+      jogosSemSofrerGol: numero(j.jogosSemSofrerGol),
+      defesasComoGoleiro: numero(j.defesasComoGoleiro),
     });
   }
   return [...porParticipante.values()].sort((a, b) => a.participanteId.localeCompare(b.participanteId));
@@ -172,23 +198,46 @@ export const normalizarJogadores = (jogadores: Dados[]): JogadorDoc[] => {
 export const assinatura = (c: { nome: string; jogadoresPorTime: unknown; metodoSorteio: string; gerado: boolean; jogadores: JogadorDoc[] }): string =>
   JSON.stringify([
     c.nome, c.jogadoresPorTime, c.metodoSorteio, c.gerado,
-    c.jogadores.map((j) => [j.participanteId, j.id, j.nomeJogador, j.pago, j.gols_partida, j.assistencias, j.nivelHabilidade, j.vezesJogadas, j.timeJogando]),
+    c.jogadores.map((j) => [
+      j.participanteId, j.id, j.nomeJogador, j.pago, j.gols_partida, j.assistencias,
+      j.nivelHabilidade, j.vezesJogadas, j.timeJogando, j.jogosComoGoleiro,
+      j.golsSofridosComoGoleiro, j.jogosSemSofrerGol, j.defesasComoGoleiro,
+    ]),
   ]);
 
 export interface Delta {
   jogos: number;
   gols: number;
   assistencias: number;
+  jogosComoGoleiro: number;
+  golsSofridosComoGoleiro: number;
+  jogosSemSofrerGol: number;
+  defesasComoGoleiro: number;
 }
 
-const porParticipante = (jogadores: Array<{ participanteId?: unknown; gols_partida?: unknown; assistencias?: unknown }>) => {
-  const totais = new Map<string, { gols: number; assistencias: number }>();
+const porParticipante = (jogadores: Array<{
+  participanteId?: unknown;
+  gols_partida?: unknown;
+  assistencias?: unknown;
+  jogosComoGoleiro?: unknown;
+  golsSofridosComoGoleiro?: unknown;
+  jogosSemSofrerGol?: unknown;
+  defesasComoGoleiro?: unknown;
+}>) => {
+  const totais = new Map<string, Omit<Delta, "jogos">>();
   for (const j of jogadores) {
     if (typeof j.participanteId !== "string" || !j.participanteId) continue;
-    const atual = totais.get(j.participanteId) ?? { gols: 0, assistencias: 0 };
+    const atual = totais.get(j.participanteId) ?? {
+      gols: 0, assistencias: 0, jogosComoGoleiro: 0, golsSofridosComoGoleiro: 0,
+      jogosSemSofrerGol: 0, defesasComoGoleiro: 0,
+    };
     // A versão gravada pode ser antiga ou ter vindo de um app modificado: números fora do formato contam como 0.
     atual.gols += inteiroEntre(j.gols_partida, 0, MAX_STAT_POR_PARTIDA, 0);
     atual.assistencias += inteiroEntre(j.assistencias, 0, MAX_STAT_POR_PARTIDA, 0);
+    atual.jogosComoGoleiro += inteiroEntre(j.jogosComoGoleiro, 0, MAX_STAT_POR_PARTIDA, 0);
+    atual.golsSofridosComoGoleiro += inteiroEntre(j.golsSofridosComoGoleiro, 0, MAX_STAT_POR_PARTIDA, 0);
+    atual.jogosSemSofrerGol += inteiroEntre(j.jogosSemSofrerGol, 0, MAX_STAT_POR_PARTIDA, 0);
+    atual.defesasComoGoleiro += inteiroEntre(j.defesasComoGoleiro, 0, MAX_STAT_POR_PARTIDA, 0);
     totais.set(j.participanteId, atual);
   }
   return totais;
@@ -202,8 +251,16 @@ export const calcularDeltas = (anteriores: unknown[], atuais: JogadorDoc[]): Map
   new Set([...antes.keys(), ...agora.keys()]).forEach((id) => {
     const a = antes.get(id);
     const b = agora.get(id);
-    const d = { jogos: (b ? 1 : 0) - (a ? 1 : 0), gols: (b?.gols ?? 0) - (a?.gols ?? 0), assistencias: (b?.assistencias ?? 0) - (a?.assistencias ?? 0) };
-    if (d.jogos || d.gols || d.assistencias) deltas.set(id, d);
+    const d: Delta = {
+      jogos: (b ? 1 : 0) - (a ? 1 : 0),
+      gols: (b?.gols ?? 0) - (a?.gols ?? 0),
+      assistencias: (b?.assistencias ?? 0) - (a?.assistencias ?? 0),
+      jogosComoGoleiro: (b?.jogosComoGoleiro ?? 0) - (a?.jogosComoGoleiro ?? 0),
+      golsSofridosComoGoleiro: (b?.golsSofridosComoGoleiro ?? 0) - (a?.golsSofridosComoGoleiro ?? 0),
+      jogosSemSofrerGol: (b?.jogosSemSofrerGol ?? 0) - (a?.jogosSemSofrerGol ?? 0),
+      defesasComoGoleiro: (b?.defesasComoGoleiro ?? 0) - (a?.defesasComoGoleiro ?? 0),
+    };
+    if (Object.values(d).some((value) => value !== 0)) deltas.set(id, d);
   });
   return deltas;
 };

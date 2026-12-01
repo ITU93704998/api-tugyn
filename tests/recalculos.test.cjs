@@ -126,7 +126,7 @@ test('resumo da turma é refeito a partir dos participantes (só números, só q
   f.docs.set('turmas/T1/participantes/zeca', { gols: 50 });
   await f.r.sincronizarResumoDaTurma(f.db, 'T1', ['ana', 'zeca', '../x']);
   const membros = f.docs.get('turmas/T1/resumo/atual').membros;
-  assert.deepEqual(membros.ana, { nome: 'Ana', urlPhoto: 'a', gols: 3, jogos: 2, assistencias: 1, vitorias: 0 });
+  assert.deepEqual(membros.ana, { nome: 'Ana', urlPhoto: 'a', gols: 3, jogos: 2, assistencias: 1, vitorias: 0, jogosComoGoleiro: 0, golsSofridosComoGoleiro: 0, jogosSemSofrerGol: 0, defesasComoGoleiro: 0 });
   assert.equal(membros.zeca, undefined, 'não acrescenta ninguém ao resumo');
   assert.deepEqual(membros.bia, { nome: 'Bia', gols: 0 }, 'quem não foi pedido fica igual');
 });
@@ -149,7 +149,7 @@ test('resumo reconstruído no servidor: só aprovados que estão na turma, núme
     { id: 'x.y', data: { status: 'aprovado', nome: 'Ponto' } },
   ]);
   assert.deepEqual(Object.keys(membros).sort(), ['ana', 'cris']);
-  assert.deepEqual({ ...membros.ana }, { nome: 'Ana', urlPhoto: 'u', jogos: 3, gols: 2, assistencias: 1, vitorias: 1 });
+  assert.deepEqual({ ...membros.ana }, { nome: 'Ana', urlPhoto: 'u', jogos: 3, gols: 2, assistencias: 1, vitorias: 1, jogosComoGoleiro: 0, golsSofridosComoGoleiro: 0, jogosSemSofrerGol: 0, defesasComoGoleiro: 0 });
   assert.equal(membros.cris.nome.length, 80);
   assert.deepEqual([membros.cris.gols, membros.cris.jogos, membros.cris.assistencias], [0, 2, 0]);
 });

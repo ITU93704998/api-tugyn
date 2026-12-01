@@ -16,7 +16,9 @@ else delete require.extensions['.ts'];
 
 // 15/10/2026: 5ª temporada (Set–Out) de 2026.
 const AGORA = new Date('2026-10-15T12:00:00Z');
-const TEMPORADA_ZERO = { chave: 't2026_5', gols: 0, assistencias: 0, jogos: 0 };
+// Números no gol (partidas com goleiro) vêm sempre, zerados quando não há.
+const GK0 = { jogosComoGoleiro: 0, golsSofridosComoGoleiro: 0, jogosSemSofrerGol: 0, defesasComoGoleiro: 0 };
+const TEMPORADA_ZERO = { chave: 't2026_5', gols: 0, assistencias: 0, jogos: 0, ...GK0 };
 
 test('soma todas as turmas aprovadas e conta as ativas', () => {
   const turmas = [{ status: 'ativa' }, { status: 'encerrada' }, { ativo: false }, {}, { status: 'ativa' }];
@@ -28,7 +30,7 @@ test('soma todas as turmas aprovadas e conta as ativas', () => {
     null, // documento não existe
   ];
   assert.deepEqual(somarEstatisticas(turmas, participantes, AGORA), {
-    gols: 6, assistencias: 3, jogos: 10, vitorias: 3, turmas: 3, turmasAtivas: 1, temporada: TEMPORADA_ZERO,
+    gols: 6, assistencias: 3, jogos: 10, vitorias: 3, ...GK0, turmas: 3, turmasAtivas: 1, temporada: TEMPORADA_ZERO,
   });
 });
 
@@ -39,7 +41,7 @@ test('soma só a temporada atual', () => {
     { status: 'pendente', temporadas: { t2026_5: { gols: 9, jogos: 9 } } },
   ];
   assert.deepEqual(somarEstatisticas([{}, {}, {}], participantes, AGORA).temporada, {
-    chave: 't2026_5', gols: 3, assistencias: 1, jogos: 5,
+    chave: 't2026_5', gols: 3, assistencias: 1, jogos: 5, ...GK0,
   });
 });
 
@@ -53,8 +55,8 @@ test('chave da temporada no fuso de Brasília', () => {
 
 test('dados estranhos não estragam a soma', () => {
   const total = somarEstatisticas([{}], [{ status: 'aprovado', gols: -4, assistencias: 'x', jogos: 2.7, vitorias: NaN, temporadas: 'x' }], AGORA);
-  assert.deepEqual(total, { gols: 0, assistencias: 0, jogos: 2, vitorias: 0, turmas: 1, turmasAtivas: 1, temporada: TEMPORADA_ZERO });
-  assert.deepEqual(somarEstatisticas([], [], AGORA), { gols: 0, assistencias: 0, jogos: 0, vitorias: 0, turmas: 0, turmasAtivas: 0, temporada: TEMPORADA_ZERO });
+  assert.deepEqual(total, { gols: 0, assistencias: 0, jogos: 2, vitorias: 0, ...GK0, turmas: 1, turmasAtivas: 1, temporada: TEMPORADA_ZERO });
+  assert.deepEqual(somarEstatisticas([], [], AGORA), { gols: 0, assistencias: 0, jogos: 0, vitorias: 0, ...GK0, turmas: 0, turmasAtivas: 0, temporada: TEMPORADA_ZERO });
   assert.equal(turmaAtiva({ status: 'encerrada' }), false);
   assert.equal(turmaAtiva({ ativo: false }), false);
   assert.equal(turmaAtiva({}), true);

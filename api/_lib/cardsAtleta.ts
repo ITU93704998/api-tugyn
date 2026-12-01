@@ -1,6 +1,7 @@
 import { FieldValue, type DocumentReference, type DocumentSnapshot, type Firestore } from "firebase-admin/firestore";
 import { motivoInvalido, validarCampeonato } from "./trofeus";
 import { temResultado } from "./campeonato/classificacao";
+import { modalidadePrincipal, posicaoNaModalidade } from "./modalidadesTime";
 
 /**
  * Partes dos cards do perfil que não vêm das turmas nem dos campeonatos entre times:
@@ -40,16 +41,20 @@ export interface TimeDoAtleta {
   escudo: string | null;
   /** A pessoa está no elenco hoje (só esses podem ser o time do card). */
   atual: boolean;
+  /** Posição dela no time, definida pelo dono ("treinador" ou a da modalidade principal); null = não definida ou ex-time. */
+  posicao?: string | null;
 }
 
 /** Dados públicos do time para o card (os mesmos da tela pública do time). */
-export const timeDoDocumento = (timeId: string, d: Dados, atual: boolean): TimeDoAtleta => ({
+export const timeDoDocumento = (timeId: string, d: Dados, atual: boolean, uid?: string): TimeDoAtleta => ({
   timeId,
   nome: texto(d.nome, 60) || "Time",
   sigla: texto(d.sigla, 3).toUpperCase(),
   cor: /^#[0-9A-Fa-f]{6}$/.test(String(d.cor ?? "")) ? String(d.cor) : null,
   escudo: /^https:\/\//i.test(String(d.escudoUrl ?? "")) ? texto(d.escudoUrl, 500) : null,
   atual,
+  // Posição no time (definida pelo dono): só de quem está no elenco hoje.
+  posicao: atual && uid ? posicaoNaModalidade(obj(d.camisas)[uid], modalidadePrincipal(d)) || null : null,
 });
 
 /**
@@ -64,7 +69,7 @@ export async function amistososDoAtleta(db: Firestore, uid: string): Promise<{ t
   ]);
   const incompleto = atuais.size >= LIMITE_TIMES || comGols.size >= LIMITE_RESUMOS;
   const times = new Map<string, TimeDoAtleta>();
-  for (const t of atuais.docs) times.set(t.id, timeDoDocumento(t.id, t.data(), true));
+  for (const t of atuais.docs) times.set(t.id, timeDoDocumento(t.id, t.data(), true, uid));
   const gols = new Map<string, number>();
   const somar = (timeId: string, resumo: Dados | undefined) => {
     const n = inteiro(obj(obj(resumo?.jogadores)[uid]).gols);

@@ -26,6 +26,7 @@ import {
 import { DEDUPE_MS, type PushDraft } from "./push";
 import { type Aviso, COLECAO_AVISOS, avisoPendente, enviarAviso } from "./pushEnvio";
 import { isValidLinkId, timeDoDocumento } from "./timeLink";
+import { type PedidoMercado, ehAcaoDoMercado, executarMercado, parseMercado } from "./mercadoBola";
 import { type PedidoAgenda, type PedidoExplorar, type PedidoIndexar, type PedidoRecebeAmistosos, type PedidoVitrine, agendaDoTime, definirAgenda, definirRecebeAmistosos, definirVitrine, explorarTimes, indexarNome, parseAgenda, parseExplorar, parseIndexar, parseRecebeAmistosos, parseVitrine } from "./explorarTimes";
 import { MODALIDADES_TIME, type ModalidadeTime, NOME_MODALIDADE, modalidadePrincipal, modalidadesDoTime, modalidadesEmComum } from "./modalidadesTime";
 
@@ -53,6 +54,7 @@ import { MODALIDADES_TIME, type ModalidadeTime, NOME_MODALIDADE, modalidadePrinc
  *  - amistoso_apurar { timeId }                                alguém do elenco abre os jogos: aplica os prazos vencidos
  *  - time_explorar { timeId, regiao, modalidade, genero, limite, cursor, busca }   adversários na cidade/estado do time (`explorarTimes.ts`)
  *  - time_vitrine { timeId, visivel }                           o dono tira (ou põe) o time em "Explorar adversários"
+ *  - mercado_meu / mercado_perfil / mercado_sincronizar / mercado_listar   "Mercado da Bola" (`mercadoBola.ts`)
  *  - time_amistosos { timeId, receber }                         o dono pausa (ou volta a aceitar) convites de amistoso
  *  - time_agenda { timeId, dias, periodos }                     o dono escolhe os dias da semana e os períodos em que o time costuma jogar
  * Convite pendente vence pelo prazo (`respostaAte`: 48 h ou 2 h antes do jogo, ver `prazoDeResposta`); vencido fica como
@@ -107,13 +109,14 @@ export type AmistosoRequest =
   | PedidoVitrine
   | PedidoRecebeAmistosos
   | PedidoAgenda
-  | PedidoIndexar;
+  | PedidoIndexar
+  | PedidoMercado;
 
 type Parse = { ok: true; value: AmistosoRequest } | { ok: false; error: string };
 
 export const ehAcaoDeAmistoso = (body: unknown): boolean => {
   const action = (body as { action?: unknown } | null)?.action;
-  return typeof action === "string" && (action.startsWith("amistoso_") || action === "time_chave" || action === "time_buscar" || action === "time_link" || action === "time_encerrar" || action === "time_explorar" || action === "time_vitrine" || action === "time_amistosos" || action === "time_agenda" || action === "time_indexar");
+  return typeof action === "string" && (action.startsWith("amistoso_") || action === "time_chave" || action === "time_buscar" || action === "time_link" || action === "time_encerrar" || action === "time_explorar" || action === "time_vitrine" || action === "time_amistosos" || action === "time_agenda" || action === "time_indexar" || ehAcaoDoMercado(action));
 };
 
 export const normalizarChave = (valor: unknown): string | null => {
@@ -226,6 +229,11 @@ export const parseAmistosoBody = (body: unknown): Parse => {
       return parseRecebeAmistosos(b);
     case "time_agenda":
       return parseAgenda(b);
+    case "mercado_meu":
+    case "mercado_perfil":
+    case "mercado_sincronizar":
+    case "mercado_listar":
+      return parseMercado(b);
     default:
       return { ok: false, error: "Ação inválida." };
   }
@@ -1038,5 +1046,10 @@ export const executarAmistoso = (db: Firestore, uid: string, pedido: AmistosoReq
       return definirAgenda(db, uid, pedido);
     case "time_indexar":
       return indexarNome(db, uid, pedido);
+    case "mercado_meu":
+    case "mercado_perfil":
+    case "mercado_sincronizar":
+    case "mercado_listar":
+      return executarMercado(db, uid, pedido);
   }
 };

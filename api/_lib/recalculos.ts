@@ -15,7 +15,7 @@ import { isSafeUid } from "./validation";
 
 export const PENDENCIAS = "recalculosPendentes";
 /** Números de cada membro copiados para o resumo da turma (`turmas/{id}/resumo/atual.membros.{uid}`). */
-const CAMPOS_RESUMO = ["jogos", "gols", "assistencias", "vitorias"] as const;
+const CAMPOS_RESUMO = ["jogos", "gols", "assistencias", "vitorias", "jogosComoGoleiro", "golsSofridosComoGoleiro", "jogosSemSofrerGol", "defesasComoGoleiro"] as const;
 const inteiro = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0);
 
 /**
@@ -56,6 +56,10 @@ export interface MembroDoResumo {
   gols: number;
   assistencias: number;
   vitorias: number;
+  jogosComoGoleiro: number;
+  golsSofridosComoGoleiro: number;
+  jogosSemSofrerGol: number;
+  defesasComoGoleiro: number;
 }
 
 /**
@@ -78,6 +82,10 @@ export const membrosDoResumo = (
       gols: inteiro(data.gols),
       assistencias: inteiro(data.assistencias),
       vitorias: inteiro(data.vitorias),
+      jogosComoGoleiro: inteiro(data.jogosComoGoleiro),
+      golsSofridosComoGoleiro: inteiro(data.golsSofridosComoGoleiro),
+      jogosSemSofrerGol: inteiro(data.jogosSemSofrerGol),
+      defesasComoGoleiro: inteiro(data.defesasComoGoleiro),
     };
   }
   return membros;

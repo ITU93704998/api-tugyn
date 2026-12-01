@@ -14,8 +14,6 @@ import { getFirebaseApp } from "./auth";
  * O painel de anúncios (navegador) não tem App Check: as rotas que ele usa liberam administradores
  * (claim `admin`, conferida no token do login) antes de chamar esta função.
  */
-const bloquear = (): boolean => process.env.APP_CHECK_ENFORCE === "true";
-
 /** `code` deixa o app diferenciar esta recusa de um login expirado (os dois são 401). */
 const RECUSA = { code: "app_check_failed", error: "Requisição não verificada. Atualize o app e tente novamente." };
 
@@ -30,11 +28,13 @@ export const verificarAppCheck = async (
   req: VercelRequest,
   res: VercelResponse,
   rota: string,
+  obrigatorio = false,
 ): Promise<boolean> => {
+  const deveBloquear = obrigatorio || process.env.APP_CHECK_ENFORCE === "true";
   const token = lerToken(req);
   if (!token) {
-    console.log(JSON.stringify({ evt: "app_check_missing", rota, bloqueado: bloquear() }));
-    if (!bloquear()) return true;
+    console.log(JSON.stringify({ evt: "app_check_missing", rota, bloqueado: deveBloquear }));
+    if (!deveBloquear) return true;
     res.status(401).json(RECUSA);
     return false;
   }
@@ -47,11 +47,11 @@ export const verificarAppCheck = async (
       JSON.stringify({
         evt: "app_check_invalid",
         rota,
-        bloqueado: bloquear(),
+        bloqueado: deveBloquear,
         motivo: error instanceof Error ? error.message.slice(0, 120) : "desconhecido",
       }),
     );
-    if (!bloquear()) return true;
+    if (!deveBloquear) return true;
     res.status(401).json(RECUSA);
     return false;
   }

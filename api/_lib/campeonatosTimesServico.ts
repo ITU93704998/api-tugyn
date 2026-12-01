@@ -847,8 +847,14 @@ const MAX_TURMAS_CONFERIDAS = 20;
  */
 const VALIDADE_CONFERENCIA = 5 * 60_000;
 /** Formato do documento guardado: mudou o que é calculado, sobe o número (o guardado antigo é recalculado). */
-const VERSAO_ESTATISTICAS = 2;
-type TimeNoCard = TimeDoAtleta & { amistososGols: number; gols: number; assistencias: number; jogos: number; titulos: number; campeonatos: number };
+const VERSAO_ESTATISTICAS = 3;
+/**
+ * Números de um time no card. Goleiro: jogos em que a pessoa foi lançada como goleiro do time (`jogo.goleiros`), os gols
+ * que o adversário marcou nesses jogos (sem pênaltis) e em quantos deles não sofreu gol.
+ */
+type NumerosTimeCard = { amistososGols: number; gols: number; assistencias: number; jogos: number; titulos: number; campeonatos: number; amarelos: number; vermelhos: number; jogosNoGol: number; golsSofridos: number; jogosSemSofrer: number };
+type TimeNoCard = TimeDoAtleta & NumerosTimeCard;
+const NUMEROS_TIME_ZERADOS: NumerosTimeCard = { amistososGols: 0, gols: 0, assistencias: 0, jogos: 0, titulos: 0, campeonatos: 0, amarelos: 0, vermelhos: 0, jogosNoGol: 0, golsSofridos: 0, jogosSemSofrer: 0 };
 const MAX_TIMES_CARD = 30;
 /**
  * Ids de TODOS os times contados no `totalTimes` (a lista `porTime` guarda só 30). Sem eles, um time antigo já contado,
@@ -969,12 +975,12 @@ export async function timeDoCardEscolherCT(db: Firestore, uid: string, body: Dad
   if (timeId !== null) exigirCT(/^[A-Za-z0-9_-]{1,140}$/.test(timeId), "Time inválido.");
   const atuais = new Map<string, TimeDoAtleta>();
   const busca = await db.collection("times").where("membros", "array-contains", uid).limit(20).get();
-  for (const t of busca.docs) atuais.set(t.id, timeDoDocumento(t.id, t.data(), true));
+  for (const t of busca.docs) atuais.set(t.id, timeDoDocumento(t.id, t.data(), true, uid));
   if (timeId !== null && !atuais.has(timeId)) {
     // Fora dos 20 da busca: confere direto no time.
     const t = await db.doc(`times/${timeId}`).get();
     const membros = t.exists && Array.isArray(t.get("membros")) ? (t.get("membros") as unknown[]) : [];
-    if (membros.includes(uid)) atuais.set(timeId, timeDoDocumento(timeId, t.data() ?? {}, true));
+    if (membros.includes(uid)) atuais.set(timeId, timeDoDocumento(timeId, t.data() ?? {}, true, uid));
   }
   exigirCT(timeId === null || atuais.has(timeId), "Você não está mais neste time.", 409);
   const ref = db.doc(`${COLECAO_ESTATISTICAS}/${uid}`);
@@ -983,9 +989,9 @@ export async function timeDoCardEscolherCT(db: Firestore, uid: string, body: Dad
     const guardada = listaTimesCard(s.get("porTime"));
     if (!s.exists || !s.get("porTime")) { tx.set(ref, { timeDoCard: timeId }, { merge: true }); return; }
     const conhecidos = new Set(guardada.map((t) => t.timeId));
-    const zerado = { amistososGols: 0, gols: 0, assistencias: 0, jogos: 0, titulos: 0, campeonatos: 0 };
-    const novos = [...atuais.values()].filter((t) => !conhecidos.has(t.timeId)).map((t) => ({ ...t, ...zerado }));
-    const todos = [...guardada.map((t) => ({ ...t, ...(atuais.get(t.timeId) ?? {}), atual: atuais.has(t.timeId) })), ...novos];
+    const novos = [...atuais.values()].filter((t) => !conhecidos.has(t.timeId)).map((t) => ({ ...t, ...NUMEROS_TIME_ZERADOS }));
+    // Aproveita para atualizar nome, escudo e posição dos times atuais; ex-time perde a posição.
+    const todos = [...guardada.map((t) => ({ ...t, ...(atuais.get(t.timeId) ?? { posicao: null }), atual: atuais.has(t.timeId) })), ...novos];
     const ficam = ordenarTimesCard(todos);
     const saem = todos.filter((t) => !ficam.includes(t)).map((t) => t.timeId);
     // O total só sobe por um time que ainda NÃO foi contado. A lista guardada (30) pode estar cortada, então quem decide
@@ -1010,11 +1016,11 @@ async function calcularEstatisticasCT(db: Firestore, ref: ReturnType<Firestore["
     amistososDoAtleta(db, alvo),
     campeonatosTurmaDoAtleta(db, alvo),
   ]);
-  const est = { campeonatos: 0, jogos: 0, gols: 0, assistencias: 0, amarelos: 0, vermelhos: 0, titulos: 0 };
+  const est = { campeonatos: 0, jogos: 0, gols: 0, assistencias: 0, amarelos: 0, vermelhos: 0, titulos: 0, jogosNoGol: 0, golsSofridos: 0, jogosSemSofrer: 0 };
   const porTime = new Map<string, TimeNoCard>();
   const doTime = (timeId: string, info: () => TimeDoAtleta): TimeNoCard => {
     let t = porTime.get(timeId);
-    if (!t) { t = { ...(amistosos.times.get(timeId) ?? info()), amistososGols: 0, gols: 0, assistencias: 0, jogos: 0, titulos: 0, campeonatos: 0 }; porTime.set(timeId, t); }
+    if (!t) { t = { ...(amistosos.times.get(timeId) ?? info()), ...NUMEROS_TIME_ZERADOS }; porTime.set(timeId, t); }
     return t;
   };
   for (const [timeId, info] of amistosos.times) doTime(timeId, () => info);
@@ -1038,7 +1044,13 @@ async function calcularEstatisticasCT(db: Firestore, ref: ReturnType<Firestore["
       const g = Number(objetoCT(j.gols)[alvo] ?? 0), a = Number(objetoCT(j.assistencias)[alvo] ?? 0);
       est.jogos++; t.jogos++;
       est.gols += g; t.gols += g; est.assistencias += a; t.assistencias += a;
-      est.amarelos += Number(objetoCT(j.amarelos)[alvo] ?? 0); est.vermelhos += Number(objetoCT(j.vermelhos)[alvo] ?? 0);
+      const am = Number(objetoCT(j.amarelos)[alvo] ?? 0), vm = Number(objetoCT(j.vermelhos)[alvo] ?? 0);
+      est.amarelos += am; est.vermelhos += vm; t.amarelos += am; t.vermelhos += vm;
+      if (objetoCT(j.goleiros)[meu.id] === alvo) {
+        const sofridos = Number((j.casa === meu.id ? j.golsFora : j.golsCasa) ?? 0);
+        t.jogosNoGol++; t.golsSofridos += sofridos; if (sofridos === 0) t.jogosSemSofrer++;
+        est.jogosNoGol++; est.golsSofridos += sofridos; if (sofridos === 0) est.jogosSemSofrer++;
+      }
     }
   }));
   const golsAmistosos = [...porTime.values()].reduce((x, t) => x + t.amistososGols, 0);
