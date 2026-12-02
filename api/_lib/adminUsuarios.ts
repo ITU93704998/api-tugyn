@@ -5,6 +5,7 @@ import { getFirebaseApp, requireUser } from "./auth";
 import { handleCors } from "./cors";
 import { RecusaMapa, gerarMapa, lerMapa } from "./mapaUsuarios";
 import { consultar, type EstadoDoAlvo } from "./moderacao";
+import { COLECAO_PARTIDAS_CRIADAS, limparPartidasCriadasAntigas, mesesParaLer, resumirPartidasCriadas, type PartidasCriadas } from "./partidasCriadas";
 import { dentroDoLimite } from "./rateLimit";
 import { isSafeUid } from "./validation";
 
@@ -267,6 +268,26 @@ export interface Estatisticas {
   retencao: CoorteRetencao[];
   /** Funil de ativação dos cadastros recentes; null quando a leitura falhou. */
   funil: Funil | null;
+  /** Toques em "Criar partida" no app (hoje, 7, 30 e 90 dias, e por dia); null quando a leitura falhou. */
+  partidasCriadas?: PartidasCriadas | null;
+}
+
+/**
+ * Partidas criadas: lê os 4 documentos mensais (cobrem os últimos 90 dias) e apaga os meses mais antigos que isso (a rotina
+ * diária também apaga). Falha aqui não derruba o resto das estatísticas.
+ */
+async function lerPartidasCriadas(db: Firestore, agora: number): Promise<PartidasCriadas | null> {
+  try {
+    const col = db.collection(COLECAO_PARTIDAS_CRIADAS);
+    const snaps = await db.getAll(...mesesParaLer(agora).map((mes) => col.doc(mes)));
+    const meses: Record<string, unknown> = {};
+    for (const s of snaps) if (s.exists) meses[s.id] = s.data();
+    await limparPartidasCriadasAntigas(db, agora).catch(() => undefined);
+    return resumirPartidasCriadas(meses, agora);
+  } catch (erro) {
+    console.error(JSON.stringify({ evt: "admin_partidas_criadas_falhou", message: (erro as Error)?.message ?? String(erro) }));
+    return null;
+  }
 }
 
 /** Voltou depois de N dias: quantos podiam ter voltado (conta com N dias ou mais) e quantos voltaram. null = ninguém ainda pode. */
@@ -499,6 +520,7 @@ export async function calcularEstatisticas(db: Firestore, auth: Auth, agora = Da
     contar(db.collection("reports").where("status", "==", "open")),
     contar(db.collection("revisoes").where("status", "==", "aberta")),
   ]);
+  const criadas = lerPartidasCriadas(db, agora);
 
   let completo = true;
   const lidas: Array<{ uid: string; criadaEm: number; ultimoUso: number }> = [];
@@ -527,6 +549,7 @@ export async function calcularEstatisticas(db: Firestore, auth: Auth, agora = Da
     moderacao: { denunciasAbertas: denuncias, revisoesAbertas: revisoes },
     retencao,
     funil,
+    partidasCriadas: await criadas,
   };
 }
 

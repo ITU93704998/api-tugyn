@@ -4,6 +4,7 @@ import { FieldValue, type Firestore, getFirestore } from "firebase-admin/firesto
 import { dayKey, parseAdEvents, statDocId, type AdEvent } from "./_lib/adEvents";
 import { verificarAppCheck } from "./_lib/appCheck";
 import { getFirebaseApp } from "./_lib/auth";
+import { COLECAO_PARTIDAS_CRIADAS, parsePartidasCriadas } from "./_lib/partidasCriadas";
 import { dentroDoLimite } from "./_lib/rateLimit";
 
 /**
@@ -12,6 +13,8 @@ import { dentroDoLimite } from "./_lib/rateLimit";
  *  - só conta anúncio que está PUBLICADO em `adsConfig/atual` (ids inventados são ignorados: ninguém cria lixo no banco);
  *  - limita por endereço de rede (guardado só como código embaralhado, nunca o IP);
  *  - recusa corpo fora do padrão e contagens absurdas.
+ * Também recebe a contagem de partidas criadas (`partidas: { "AAAA-MM-DD": n }`, botão "Criar partida"), somada em
+ * `metricasPartidas/<AAAA-MM>` (ver _lib/partidasCriadas.ts). Os dois podem vir juntos ou separados.
  * Não grava nada sobre a pessoa. Os números são ESTIMATIVAS de exibição (um aparelho adulterado poderia inflar a própria contagem).
  */
 const MAX_REQUESTS_PER_HOUR = 120;
@@ -47,8 +50,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   if (!(await verificarAppCheck(req, res, "ad-events"))) return;
 
-  const parsed = parseAdEvents(req.body);
+  const body = (typeof req.body === "object" && req.body !== null ? req.body : {}) as Record<string, unknown>;
+  const temEventos = Array.isArray(body.events) && body.events.length > 0;
+  const temPartidas = body.partidas !== undefined;
+  if (!temEventos && !temPartidas) return res.status(400).json({ error: "Nenhum evento enviado." });
+  const parsed = temEventos ? parseAdEvents(body) : { ok: true as const, events: [] as AdEvent[] };
   if (!parsed.ok) return res.status(400).json({ error: parsed.error });
+  const partidas = temPartidas ? parsePartidasCriadas(body.partidas, Date.now()) : { ok: true as const, dias: [] };
+  if (!partidas.ok) return res.status(400).json({ error: partidas.error });
 
   if (!(await dentroDoLimite(clientKey(req), "ad-events", MAX_REQUESTS_PER_HOUR, 3600))) {
     return res.status(429).json({ error: "Muitas requisições. Tente novamente mais tarde." });
@@ -63,8 +72,19 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   try {
-    const published = await publishedIds(db);
+    const published = parsed.events.length > 0 ? await publishedIds(db) : new Set<string>();
     const accepted = parsed.events.filter((event) => published.has(event.id));
+    const batch = db.batch();
+
+    // Partidas criadas: um documento por mês, um campo por dia ("dias.05"). 1 escrita por mês presente no envio.
+    const porMes = new Map<string, Record<string, ReturnType<typeof FieldValue.increment>>>();
+    for (const { dia, total } of partidas.dias) {
+      const mes = dia.slice(0, 7);
+      porMes.set(mes, { ...(porMes.get(mes) ?? {}), [dia.slice(8)]: FieldValue.increment(total) });
+    }
+    for (const [mes, dias] of porMes) {
+      batch.set(db.collection(COLECAO_PARTIDAS_CRIADAS).doc(mes), { dias, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    }
 
     if (accepted.length > 0) {
       const day = dayKey(Date.now());
@@ -72,7 +92,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const byAd = new Map<string, AdEvent[]>();
       for (const event of accepted) byAd.set(event.id, [...(byAd.get(event.id) ?? []), event]);
 
-      const batch = db.batch();
       for (const [adId, events] of byAd) {
         const byPlacement: Record<string, { impressions: ReturnType<typeof FieldValue.increment>; clicks: ReturnType<typeof FieldValue.increment> }> = {};
         for (const event of events) byPlacement[event.placement] = { impressions: FieldValue.increment(event.impressions), clicks: FieldValue.increment(event.clicks) };
@@ -89,10 +108,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           { merge: true },
         );
       }
-      await batch.commit();
     }
+    if (porMes.size > 0 || accepted.length > 0) await batch.commit();
 
-    return res.status(200).json({ accepted: accepted.length, ignored: parsed.events.length - accepted.length });
+    return res.status(200).json({ accepted: accepted.length, ignored: parsed.events.length - accepted.length, partidas: partidas.dias.length });
   } catch (error) {
     console.error("[ad-events] falha ao gravar:", error); // detalhe só no log do servidor
     return res.status(503).json({ error: "Não foi possível registrar agora. Tente novamente." });

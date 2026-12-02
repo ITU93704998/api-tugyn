@@ -111,6 +111,7 @@ function fixture(options = {}) {
     './cors': { handleCors: () => false },
     './mapaUsuarios': { RecusaMapa: class extends Error {}, gerarMapa: async () => ({ tipo: 'pronto', mapa: { perfis: 0 } }), lerMapa: async () => null },
     './moderacao': { consultar: async (_db, tipo, id, comDenuncias) => { consultas.push([tipo, id, comDenuncias]); return { tipo, id, situacao: 'ativa', historico: [], denuncias: [] }; } },
+    './partidasCriadas': { COLECAO_PARTIDAS_CRIADAS: 'metricasPartidas', mesesParaLer: () => [], limparPartidasCriadasAntigas: async () => 0, resumirPartidasCriadas: () => ({ hoje: 0, semana: 0, mes: 0, tresMeses: 0, porDia: [] }) },
     './rateLimit': { dentroDoLimite: async (_uid, chave) => !(options.limited === true || options.limited === chave) },
     './validation': { isSafeUid: v => typeof v === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(v) },
   });
