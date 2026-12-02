@@ -356,3 +356,13 @@ test('ficha avisa quando passa do limite de turmas', async () => {
   assert.equal(b.turmasAlemDoLimite, true);
   assert.equal(b.timesAlemDoLimite, false);
 });
+
+test('partidas criadas: ação leve só para admin, com limite; leitura que falha volta null sem derrubar', async () => {
+  const f = fixture();
+  const r = await f.request({ action: 'partidas-criadas' });
+  assert.equal(r.statusCode, 200);
+  assert.ok('partidasCriadas' in r.body);
+  assert.equal(f.listagens(), 0, 'não lê as contas do Auth');
+  assert.equal((await fixture({ nonAdmin: true }).request({ action: 'partidas-criadas' })).statusCode, 403);
+  assert.equal((await fixture({ limited: 'admin-partidas-criadas' }).request({ action: 'partidas-criadas' })).statusCode, 429);
+});

@@ -24,6 +24,7 @@ import { isSafeUid } from "./validation";
  *  estatisticas { atualizar? } → números da plataforma. Sem `atualizar`: devolve os SALVOS em `sistema/estatisticas`
  *                            (1 leitura; só calcula se nunca foram calculados). Com `atualizar` (botão do painel): refaz
  *                            as contagens do Firestore + a leitura das contas no Auth e salva, se os salvos tiverem mais de 1 min.
+ *  partidas-criadas {}     → só o contador de partidas criadas (4 leituras, sempre atual; até 120 por hora por administrador).
  *
  * `adminAcessos/{id}` = { adminUid, alvoId, tipo: "ficha" | "busca-email", em }: quem consultou dados pessoais e quando.
  * Clientes não leem nem gravam essa coleção (as regras do Firestore negam tudo que não está liberado).
@@ -632,6 +633,13 @@ export async function handleAdminUsuarios(req: VercelRequest, res: VercelRespons
       const r = await gerarMapa(db, user.uid, { podeIniciar: () => dentroDoLimite(user.uid, "admin-mapa", 3, 3600) });
       if (r.tipo === "andamento") return res.status(200).json({ mapa: r.mapa, andamento: { lidos: r.lidos } });
       return res.status(200).json({ mapa: r.mapa, ...(r.tipo === "recente" ? { recente: true } : {}) });
+    }
+    // Só as partidas criadas (4 leituras): o painel pede ao abrir a tela, sem refazer o resto das estatísticas.
+    if (body.action === "partidas-criadas") {
+      if (!(await dentroDoLimite(user.uid, "admin-partidas-criadas", 120, 3600))) {
+        return res.status(429).json({ error: "Muitas consultas na última hora. Tente de novo mais tarde." });
+      }
+      return res.status(200).json({ partidasCriadas: await lerPartidasCriadas(db, Date.now()) });
     }
     if (body.action === "estatisticas") {
       const atualizar = body.atualizar === true;
