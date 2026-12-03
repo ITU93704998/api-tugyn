@@ -4,13 +4,17 @@ import { verificarAppCheck } from "./appCheck";
 import { getFirebaseApp, requireUser } from "./auth";
 import { dentroDoLimite } from "./rateLimit";
 import { versaoDoPedido } from "./sistema";
+import { getAuth } from "firebase-admin/auth";
+import { avisarRelatoNovo } from "./relatosAvisos";
 
 /**
  * Relatos de problema enviados pelo app (Configurações › Relatar um problema): POST /api/version?resource=relato.
  *
  * `relatos/{id}` = { uid, categoria, texto, versao, plataforma, sistema, modelo, status, nota, criadoEm, atualizadoEm,
  *                    atualizadoPor? }. Só o servidor lê e grava (as regras do Firestore negam ao app).
- * A equipe trata na Caixa de relatos do painel (`adminSuporte.ts`) e responde por e-mail. Os relatos de uma conta são
+ * `respostas` (lista, até 20) guarda o que a equipe respondeu pelo painel: { texto, em, por, canal: "email" }.
+ * A equipe trata na Caixa de relatos do painel (`adminSuporte.ts`) e responde por e-mail; os administradores que ligaram o
+ * aviso recebem push a cada relato novo (`relatosAvisos.ts`). Os relatos de uma conta são
  * apagados junto com ela (`exclusaoContaJob.ts`, campo `uid`).
  */
 
@@ -63,7 +67,8 @@ export async function handleRelato(req: VercelRequest, res: VercelResponse) {
   }
   try {
     const v = versaoDoPedido(req);
-    const ref = await getFirestore(getFirebaseApp()).collection(RELATOS).add({
+    const db = getFirestore(getFirebaseApp());
+    const ref = await db.collection(RELATOS).add({
       uid: user.uid,
       ...parsed.value,
       versao: v?.versao ?? "",
@@ -74,6 +79,8 @@ export async function handleRelato(req: VercelRequest, res: VercelResponse) {
       atualizadoEm: FieldValue.serverTimestamp(),
     });
     console.log(JSON.stringify({ evt: "relato_recebido", categoria: parsed.value.categoria }));
+    // Push para os administradores que ligaram o aviso (melhor esforço: o relato já está salvo).
+    await avisarRelatoNovo(db, getAuth(getFirebaseApp()), ref.id, parsed.value.categoria);
     return res.status(200).json({ ok: true, id: ref.id });
   } catch (erro) {
     console.error(JSON.stringify({ evt: "relato_falhou", message: (erro as Error)?.message ?? String(erro) }));

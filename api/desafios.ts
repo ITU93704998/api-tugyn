@@ -53,6 +53,7 @@ import { limparReservasDeMidia } from "./_lib/midiaReservasJob";
 import { processarPendencias } from "./_lib/recalculos";
 import { dentroDoLimite } from "./_lib/rateLimit";
 import { FUNCAO_DESLIGADA, lerConfig, registrarRotina } from "./_lib/sistema";
+import { enviarResumoRelatos } from "./_lib/relatosAvisos";
 import { enviarSinalDeVida } from "./_lib/sinalDeVida";
 import { limparPartidasCriadasAntigas } from "./_lib/partidasCriadas";
 
@@ -625,6 +626,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const recibos = await seCouber("push_recibos", inicio + PRAZOS_DA_ROTINA_MS.recibos, (ate) => consultarRecibos(db, { prazoAte: ate }));
       // Recálculos de perfil que o app não conseguiu pedir (ou que falharam): pendência durável gravada junto com a partida.
       const pendencias = await seCouber("estatisticas_pendencias", inicio + PRAZOS_DA_ROTINA_MS.pendencias, (ate) => processarPendencias(db, { prazoMs: Math.max(ate - Date.now(), 0) }));
+      // Resumo diário dos relatos sem resposta para os administradores que ligaram (painel › Relatos do app).
+      await seCouber("relatos_resumo", inicio + PRAZOS_DA_ROTINA_MS.pendencias, () => enviarResumoRelatos(db, getAuth(getFirebaseApp())));
       // Contador de partidas criadas: só os últimos 4 meses ficam guardados (o painel mostra 90 dias).
       await seCouber("partidas_criadas_antigas", inicio + PRAZOS_DA_ROTINA_MS.pendencias, () => limparPartidasCriadasAntigas(db, Date.now()));
 
