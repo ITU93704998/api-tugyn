@@ -1,4 +1,5 @@
 import { administrarRegioesTimes } from "./regioesTimes";
+import { carregarVendas } from "./vendasRevenueCat";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { FieldValue, getFirestore, type Firestore } from "firebase-admin/firestore";
 import { getFirebaseApp, requireUser } from "./auth";
@@ -456,6 +457,7 @@ export async function handleAdminSistema(req: VercelRequest, res: VercelResponse
     }
     if (body.action === "configuracao") return res.status(200).json(await lerConfiguracaoAdmin(db, body.incluirVersoes === true, body.atualizar === true));
     if (body.action === "saude") return res.status(200).json(await saude(db, body.atualizar === true));
+    if (body.action === "vendas") return res.status(200).json(await carregarVendas({ atualizar: body.atualizar === true }));
     if (body.action === "salvar-config") {
       const parsed = parseConfigEnviada(body.config);
       if (!parsed.ok) return res.status(400).json({ error: parsed.error });
