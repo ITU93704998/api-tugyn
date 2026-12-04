@@ -63,7 +63,8 @@ export const registrarRotina = async (
 // ─── Configuração remota ──────────────────────────────────────────────────────────────────────────────────────────────
 
 export type Plataforma = "ios" | "android";
-export const FUNCOES = ["desafios", "amistosos", "anuncios", "acompanharConfirmacoes"] as const;
+/** `relatosNoApp` nasce DESLIGADO (só liga quando o painel salvar true); as outras nascem ligadas. */
+export const FUNCOES = ["desafios", "amistosos", "anuncios", "acompanharConfirmacoes", "relatosNoApp"] as const;
 export type Funcao = (typeof FUNCOES)[number];
 
 /** Onde o app convida para o Tugyn Apoiador (cada um pode ser desligado no painel). */
@@ -129,7 +130,7 @@ export const CONFIG_PADRAO: ConfigSistema = {
   versoes: { ios: { min: null, latest: null }, android: { min: null, latest: null } },
   mensagemAtualizacao: null,
   aviso: null,
-  funcoes: { desafios: true, amistosos: true, anuncios: true, acompanharConfirmacoes: true },
+  funcoes: { desafios: true, amistosos: true, anuncios: true, acompanharConfirmacoes: true, relatosNoApp: false },
   apoiador: APOIADOR_PADRAO,
 };
 
@@ -199,6 +200,7 @@ export const normalizarConfig = (bruto: unknown): ConfigSistema => {
       amistosos: f.amistosos !== false,
       anuncios: f.anuncios !== false,
       acompanharConfirmacoes: f.acompanharConfirmacoes !== false,
+      relatosNoApp: f.relatosNoApp === true,
     },
     apoiador: normalizarApoiador(d.apoiador),
   };
@@ -288,6 +290,7 @@ export const FUNCAO_DESLIGADA: Record<Funcao, string> = {
   desafios: "Os desafios estão temporariamente indisponíveis. Tente novamente mais tarde.",
   amistosos: "Os amistosos estão temporariamente indisponíveis. Tente novamente mais tarde.",
   anuncios: "Os anúncios estão temporariamente desligados.",
+  relatosNoApp: "As respostas dos relatos pelo app estão desligadas no momento. A equipe responde no e-mail da sua conta.",
 };
 
 // ─── Versão do app de cada usuário ─────────────────────────────────────────────────────────────────────────────────────

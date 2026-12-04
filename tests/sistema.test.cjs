@@ -27,7 +27,9 @@ test('config remota: campo inválido volta ao padrão e nunca desliga nada por e
   assert.deepEqual({ ...c.versoes.android }, { min: null, latest: '5.4.1' });
   assert.equal(c.aviso, 'Manutenção às 22h');
   assert.equal(c.mensagemAtualizacao, null);
-  assert.deepEqual({ ...c.funcoes }, { desafios: false, amistosos: true, anuncios: true, acompanharConfirmacoes: true }, 'só false explícito desliga');
+  assert.deepEqual({ ...c.funcoes }, { desafios: false, amistosos: true, anuncios: true, acompanharConfirmacoes: true, relatosNoApp: false }, 'só false explícito desliga (a resposta no app nasce desligada)');
+  assert.equal(S.normalizarConfig({ funcoes: { relatosNoApp: 'sim' } }).funcoes.relatosNoApp, false, 'só true explícito liga a resposta no app');
+  assert.equal(S.normalizarConfig({ funcoes: { relatosNoApp: true } }).funcoes.relatosNoApp, true);
 });
 
 test('política pública: painel vale por cima da Vercel; mínima maior que a recente é rebaixada', () => {

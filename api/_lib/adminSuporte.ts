@@ -10,6 +10,7 @@ import { dentroDoLimite } from "./rateLimit";
 import { MAX_MEMBROS_RESUMO, PENDENCIAS, reconstruirResumoDaTurma, recalcularDaPartida } from "./recalculos";
 import { lerPreferencias, parsePreferencias, salvarPreferencias } from "./relatosAvisos";
 import { CATEGORIAS, RELATOS, STATUS_RELATO, type Categoria, type StatusRelato } from "./relatos";
+import { appSuportaResposta, avisarUsuario, respostaNoAppLigada } from "./relatosConversa";
 import { isSafeUid } from "./validation";
 
 /**
@@ -27,7 +28,7 @@ import { isSafeUid } from "./validation";
  *  relatos          { status?, depoisDe? } → caixa de relatos do app, do mais recente ao mais antigo, em páginas (sem e-mail)
  *  relato           { id }          → um relato com o e-mail da conta (registrado em `adminAcessos`)
  *  relato-atualizar { id, status, nota, versao } → muda a situação e a nota (recusa se outro administrador mudou antes)
- *  relato-responder { id, texto, resolver, versao } → registra a resposta enviada por e-mail e marca respondido/resolvido
+ *  relato-responder { id, texto, resolver, versao, canal? } → registra a resposta (e-mail, ou "app" com push) e marca respondido/resolvido
  *  relatos-contar   {}              → quantos relatos estão abertos (contador do menu do painel)
  *  avisos-ler / avisos-salvar { preferencias } → como ESTE administrador quer ser avisado de relato novo (`relatosAvisos.ts`)
  *
@@ -462,17 +463,21 @@ export interface Relato {
   nota: string;
   /** O que a equipe respondeu pelo painel (mais antigo primeiro). */
   respostas: RespostaRelato[];
+  /** Relato aberto pelo botão de uma mensagem de erro: onde aconteceu e o evento do Sentry ("" quando não veio). */
+  erroOnde: string;
+  erroSentryId: string;
   criadoEm: number;
   atualizadoEm: number;
 }
 
-export interface RespostaRelato { texto: string; em: number; por: string; canal: "email" }
+/** Mensagem da conversa: da equipe (por e-mail ou no app) ou da própria pessoa (só no app). */
+export interface RespostaRelato { texto: string; em: number; por: string; canal: "email" | "app"; autor: "equipe" | "usuario" }
 export const RESPOSTA_MAX = 2000;
-export const RESPOSTAS_MAX = 20;
+export const RESPOSTAS_MAX = 40;
 
 const lerRespostas = (v: unknown): RespostaRelato[] =>
   Array.isArray(v)
-    ? v.filter((r): r is Dados => typeof r === "object" && r !== null).slice(-RESPOSTAS_MAX).map((r) => ({ texto: txt(r.texto, RESPOSTA_MAX), em: ms(r.em), por: txt(r.por, 128), canal: "email" as const })).filter((r) => r.texto.length > 0)
+    ? v.filter((r): r is Dados => typeof r === "object" && r !== null).slice(-RESPOSTAS_MAX).map((r) => ({ texto: txt(r.texto, RESPOSTA_MAX), em: ms(r.em), por: txt(r.por, 128), canal: r.canal === "app" ? ("app" as const) : ("email" as const), autor: r.autor === "usuario" ? ("usuario" as const) : ("equipe" as const) })).filter((r) => r.texto.length > 0)
     : [];
 
 export const lerRelato = (id: string, d: Dados): Relato => ({
@@ -487,6 +492,8 @@ export const lerRelato = (id: string, d: Dados): Relato => ({
   status: (STATUS_RELATO as readonly unknown[]).includes(d.status) ? (d.status as StatusRelato) : "aberto",
   nota: txt(d.nota, NOTA_MAX),
   respostas: lerRespostas(d.respostas),
+  erroOnde: typeof d.erroOnde === "string" && /^[A-Za-z0-9:_.-]{1,60}$/.test(d.erroOnde) ? d.erroOnde : "",
+  erroSentryId: typeof d.erroSentryId === "string" && /^[a-f0-9]{32}$/.test(d.erroSentryId) ? d.erroSentryId : "",
   criadoEm: ms(d.criadoEm),
   atualizadoEm: ms(d.atualizadoEm),
 });
@@ -560,7 +567,9 @@ async function abrirRelato(db: Firestore, auth: Auth, id: string, adminUid: stri
     contaExiste = Boolean(conta) || perfil.exists || emailIndisponivel;
   }
   await registrarAcesso(db, adminUid, id, "relato");
-  return { relato, email, nome, contaExiste, emailIndisponivel };
+  // "Enviar no app": interruptor ligado no painel, relato enviado do app 6.6+ e a conta ainda existe.
+  const respostaNoApp = contaExiste && appSuportaResposta(relato.versao) && (await respostaNoAppLigada(db).catch(() => false));
+  return { relato, email, nome, contaExiste, emailIndisponivel, respostaNoApp };
 }
 
 export const parseNota = (v: unknown): string | null => {
@@ -594,20 +603,28 @@ export const parseResposta = (v: unknown): string | null => {
   return limpo.length >= 2 && limpo.length <= RESPOSTA_MAX ? limpo : null;
 };
 
-/** Registra a resposta (enviada por e-mail pelo painel) e muda a situação, com a mesma precondição de versão. */
-async function responderRelato(db: Firestore, id: string, texto: string, resolver: boolean, versao: number, adminUid: string) {
+/**
+ * Registra a resposta e muda a situação, com a mesma precondição de versão. `canal` "email": o painel abre o e-mail;
+ * "app": a resposta aparece em Meus relatos e vai um push para a pessoa (só com o interruptor ligado e app 6.6+).
+ */
+async function responderRelato(db: Firestore, id: string, texto: string, resolver: boolean, versao: number, adminUid: string, canal: "email" | "app" = "email") {
   const ref = db.doc(`${RELATOS}/${id}`);
+  if (canal === "app" && !(await respostaNoAppLigada(db))) throw new Recusa(409, "A resposta pelo app está desligada (Saúde do sistema). Responda por e-mail.");
   await db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     if (!snap.exists) throw new Recusa(404, "Relato não encontrado.");
     const atual = lerRelato(id, snap.data() as Dados);
     if (atual.atualizadoEm !== versao) throw new Recusa(409, "Outro administrador alterou este relato. Recarregue para ver a versão atual.");
     if (atual.respostas.length >= RESPOSTAS_MAX) throw new Recusa(409, "Este relato já tem respostas demais registradas.");
-    const resposta = { texto, em: Date.now(), por: adminUid, canal: "email" };
+    if (canal === "app" && !appSuportaResposta(atual.versao)) throw new Recusa(409, "Este relato veio de uma versão antiga do app, sem a tela de respostas. Responda por e-mail.");
+    const resposta = { texto, em: Date.now(), por: adminUid, canal, autor: "equipe" };
     tx.update(ref, { respostas: FieldValue.arrayUnion(resposta), status: resolver ? "resolvido" : "respondido", atualizadoEm: FieldValue.serverTimestamp(), atualizadoPor: adminUid });
   });
   const depois = await ref.get();
-  return { relato: lerRelato(id, depois.data() as Dados) };
+  const relato = lerRelato(id, depois.data() as Dados);
+  // Push depois de gravar (melhor esforço: a resposta já está salva e aparece ao abrir Meus relatos).
+  const avisado = canal === "app" && isSafeUid(relato.uid) ? await avisarUsuario(db, relato.uid, id, relato.respostas.length) : false;
+  return { relato, avisado };
 }
 
 // ───────────────────────────── rota ─────────────────────────────
@@ -682,7 +699,8 @@ export async function handleAdminSuporte(req: VercelRequest, res: VercelResponse
       if (typeof body.versao !== "number" || !Number.isFinite(body.versao)) return res.status(400).json({ error: "Recarregue o relato antes de responder." });
       const versao = body.versao;
       const resolver = body.resolver === true;
-      return res.status(200).json(await registrar(() => responderRelato(db, id, texto, resolver, versao, user.uid), resolver ? "resposta registrada: resolvido" : "resposta registrada"));
+      const canal = body.canal === "app" ? "app" : "email";
+      return res.status(200).json(await registrar(() => responderRelato(db, id, texto, resolver, versao, user.uid, canal), `resposta registrada (${canal})${resolver ? ": resolvido" : ""}`));
     }
     return res.status(400).json({ error: "Ação inválida." });
   } catch (erro) {

@@ -176,13 +176,17 @@ export interface PushDraft {
       /** Campeonatos entre times (inscrição, tabela, jogo marcado, resultado, título): o toque abre o campeonato. */
       | "campeonato_times"
       /** Notificação do painel para muitos usuários (Tugyn APP › Notificações): o toque só abre o app. */
-      | "aviso_geral";
+      | "aviso_geral"
+      /** Resposta do suporte num relato (Meus relatos): o toque abre a conversa. */
+      | "relato_resposta";
     /** Vazio nos avisos de desafio e de time. */
     turmaId: string;
     /** Só nos avisos de time: o toque abre o time (ou a convocação). */
     timeId?: string;
     /** Só nos avisos de campeonato entre times: o toque abre o campeonato. */
     campeonatoId?: string;
+    /** Só na resposta de relato: o toque abre esta conversa. */
+    relatoId?: string;
     /** Só nos avisos de desafio: o toque abre a aba destacando este desafio. */
     desafioId?: string;
     /** Identificador da ocorrência na outbox (não é uma chave idempotente do Expo). */

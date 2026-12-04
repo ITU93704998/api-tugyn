@@ -74,5 +74,7 @@ test('relato antigo sem respostas lê lista vazia; respostas inválidas são des
   const base = { uid: 'u1', categoria: 'erro', texto: 'oi', status: 'aberto' };
   assert.deepEqual(S.lerRelato('r1', base).respostas, []);
   const r = S.lerRelato('r1', { ...base, respostas: [{ texto: 'Já corrigimos', em: 5, por: 'adm1', canal: 'email' }, 'lixo', { texto: '' }] });
-  assert.deepEqual(r.respostas, [{ texto: 'Já corrigimos', em: 5, por: 'adm1', canal: 'email' }]);
+  assert.deepEqual(r.respostas, [{ texto: 'Já corrigimos', em: 5, por: 'adm1', canal: 'email', autor: 'equipe' }]);
+  const u = S.lerRelato('r1', { ...base, respostas: [{ texto: 'Ainda não deu', em: 6, por: '', canal: 'app', autor: 'usuario' }] });
+  assert.deepEqual(u.respostas, [{ texto: 'Ainda não deu', em: 6, por: '', canal: 'app', autor: 'usuario' }]);
 });

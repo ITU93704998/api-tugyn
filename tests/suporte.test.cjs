@@ -28,6 +28,19 @@ test('relato: valida tipo e tamanho, limpa controles e mantém as quebras de lin
   assert.equal(ok.value.texto, 'O app\nfecha\n\nao abrir  a turma');
   assert.equal(ok.value.sistema, 'Android 14');
   assert.equal(ok.value.modelo, '');
+  assert.equal('erroOnde' in ok.value, false);
+});
+
+test('relato: erro ligado (onde + evento do Sentry) entra só quando válido e nunca recusa o relato', () => {
+  const id = 'a'.repeat(32);
+  const ok = R.parseRelato({ categoria: 'erro', texto: 'Não consegui aprovar', erro: { onde: 'turmas:approve', sentryId: id } });
+  assert.equal(ok.value.erroOnde, 'turmas:approve');
+  assert.equal(ok.value.erroSentryId, id);
+  const ruim = R.parseRelato({ categoria: 'erro', texto: 'Não consegui aprovar', erro: { onde: 'Ana <script>', sentryId: 'XYZ' } });
+  assert.equal(ruim.ok, true);
+  assert.equal('erroOnde' in ruim.value, false);
+  assert.equal('erroSentryId' in ruim.value, false);
+  assert.equal(R.parseRelato({ categoria: 'erro', texto: 'Não consegui aprovar', erro: 'x' }).ok, true);
 });
 
 test('relato: a ação "relato" existe e conta suspensa não envia', () => {

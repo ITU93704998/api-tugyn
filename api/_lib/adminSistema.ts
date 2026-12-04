@@ -290,6 +290,8 @@ export const parseConfigEnviada = (body: unknown): Parse<ConfigSistema> => {
   const f = isRecord(b.funcoes) ? b.funcoes : {};
   const funcoes = {} as ConfigSistema["funcoes"];
   for (const nome of FUNCOES) {
+    // Painel antigo (aberto antes da atualização) não manda o interruptor novo: fica desligado em vez de recusar tudo.
+    if (nome === "relatosNoApp" && f[nome] === undefined) { funcoes[nome] = false; continue; }
     if (typeof f[nome] !== "boolean") return { ok: false, error: "Interruptores inválidos." };
     funcoes[nome] = f[nome] as boolean;
   }

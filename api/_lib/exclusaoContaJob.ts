@@ -39,6 +39,7 @@ const EXTRA_COLLECTIONS: { collection: string; field: string }[] = [
   { collection: "convitesTime", field: "donoId" }, // prévias dos links de convocação dos times dele
   { collection: "chavesTime", field: "donoId" }, // chaves públicas dos times dele (garantia: a etapa "amistosos" já apaga)
   { collection: "relatos", field: "uid" }, // relatos de problema enviados pelo app (api/_lib/relatos.ts)
+  { collection: "relatosCota", field: "uid" }, // cota diária das respostas em Meus relatos (api/_lib/relatosConversa.ts)
   { collection: "versoesApp", field: "uid" }, // última versão do app vista pela API (api/_lib/sistema.ts)
 ];
 
