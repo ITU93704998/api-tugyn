@@ -192,3 +192,47 @@ test('MAP-02: progresso velho (mais de 1 h) recomeça; limite negado devolve a r
   assert.equal(r.mapa.porEstado.SP, undefined);
   assert.equal(M.lerAcumulado('{x'), null);
 });
+
+// ── Uma varredura, dois resultados: a lista de cidades das Notificações sai da mesma soma do mapa ──
+const N = (() => {
+  const ant = require.extensions['.ts'];
+  require.extensions['.ts'] = (module, filename) => {
+    module._compile(ts.transpileModule(fs.readFileSync(filename, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, filename);
+  };
+  const m = require(path.join(root, 'api/_lib/notificacoesGerais.ts'));
+  if (ant) require.extensions['.ts'] = ant; else delete require.extensions['.ts'];
+  return m;
+})();
+const resumo = (l) => ({ semCidade: l.semCidade, total: l.total, locais: l.locais.map((x) => `${x.cityId}:${x.uf}:${x.usuarios}`).sort() });
+
+test('LOC-01: a lista de locais da soma única é igual à regra antiga, inclusive nos casos estranhos', () => {
+  const perfis = [
+    loc('Palmas', 'TO', 'palmas_to'), loc('Palmas', 'Tocantins', 'palmas_to'), loc(' Gurupi ', 'TO', 'gurupi_to'),
+    loc('São Paulo', 'SP'), // sem cityId: mapa deduz, envio por cidade não encontra
+    loc('Recife', 'PE', 'Recife_PE'), // cityId fora do padrão (maiúsculas): mapa normaliza, envio não
+    loc('Palmas', 'GO', 'palmas_to'), // estado diverge do cityId: o mapa usa outro id
+    loc('Cidade', 'MG', 'a'.repeat(78) + '_mg'), // cityId comprido demais para o envio
+    loc('', 'BA', 'salvador_ba'), loc('', 'XX'), {}, { location: null },
+    { status: 'suspended', ...loc('Palmas', 'TO', 'palmas_to') }, { excluindoEm: 1, ...loc('Palmas', 'TO', 'palmas_to') },
+  ];
+  const { locais } = M.agregarTudo(perfis, 5);
+  assert.deepEqual(resumo(locais), resumo(N.agruparLocais(perfis, 5)));
+  assert.equal(locais.locais.find((l) => l.cityId === 'gurupi_to').cidade, 'Gurupi');
+});
+
+test('LOC-02: "Gerar mapa" também grava a lista de cidades das Notificações (sem ler perfis a mais)', async () => {
+  const { db, docs, estado } = fakeDb(1200);
+  await M.gerarMapa(db, 'adm', { podeIniciar: pode(), agora: () => T0 });
+  const locais = docs.get(M.DOC_LOCAIS);
+  assert.equal(estado.lidos, 1200);
+  assert.equal(locais.geradoEm, T0);
+  assert.equal(locais.total, 1200);
+  assert.deepEqual(locais.locais.map((l) => [l.cityId, l.usuarios]), [['palmas_to', 600]]);
+  assert.equal(locais.semCidade, 600, 'Recife sem cityId gravado não entra no envio por cidade');
+});
+
+test('LOC-03: lista de locais mais nova não é sobrescrita por um mapa mais velho', async () => {
+  const { db, docs } = fakeDb(10, { [M.DOC_LOCAIS]: { geradoEm: T0 + 1, locais: [], semCidade: 0, total: 0 } });
+  await M.gerarMapa(db, 'adm', { podeIniciar: pode(), agora: () => T0 });
+  assert.equal(docs.get(M.DOC_LOCAIS).geradoEm, T0 + 1);
+});

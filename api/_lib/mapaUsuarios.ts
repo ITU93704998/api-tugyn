@@ -12,9 +12,16 @@ import { FieldPath, FieldValue, type Firestore } from "firebase-admin/firestore"
  *    e o próximo clique continua de onde parou, sem reler o que já foi lido;
  *  - publica só se a reserva ainda for desta geração e se o mapa salvo não for mais novo.
  * Não entram contas suspensas nem em exclusão. Nenhum nome ou identificador vai para o documento.
+ *
+ * UMA varredura, dois resultados: a mesma leitura dos perfis monta o mapa E a lista de cidades das Notificações push
+ * (`DOC_LOCAIS`). Quem varrer primeiro — "Gerar mapa" aqui ou "Atualizar" lá — atualiza os dois documentos; a outra tela
+ * encontra a cópia recente e não lê os perfis de novo. As regras de cada um continuam as suas: o mapa também deduz a cidade
+ * pelo nome; a lista de locais só conta o `location.cityId` gravado (é por ele que o envio por cidade encontra as pessoas).
  */
 
 export const DOC_MAPA = "sistema/mapaUsuarios";
+/** Lista de cidades das Notificações push (mesma varredura do mapa; ver `locaisDoAcumulado`). */
+export const DOC_LOCAIS = "adminCache/locaisUsuarios";
 /** Reserva e progresso da geração em andamento (separado do mapa: abrir a tela continua lendo 1 documento). */
 export const DOC_GERACAO = "sistema/mapaUsuariosGeracao";
 const PAGINA = 1000;
@@ -95,9 +102,30 @@ export interface Acumulado {
   outras: number;
   /** Quantas chaves há em `cidades` (evita contar a cada perfil). */
   nCidades: number;
+  /**
+   * Diferenças para a lista de locais (quase sempre vazias): pessoas que o mapa pôs numa cidade sem um `cityId` gravado
+   * válido (`derivados`, a descontar) e pessoas cujo `cityId` gravado não é o id usado no mapa (`extras`, a somar).
+   */
+  derivados: Record<string, number>;
+  extras: Record<string, [number, string, string]>;
 }
 
-export const novoAcumulado = (): Acumulado => ({ perfis: 0, semLocalizacao: 0, ignorados: 0, porEstado: {}, cidades: {}, outras: 0, nCidades: 0 });
+export const novoAcumulado = (): Acumulado => ({ perfis: 0, semLocalizacao: 0, ignorados: 0, porEstado: {}, cidades: {}, outras: 0, nCidades: 0, derivados: {}, extras: {} });
+
+const ID_LOCAL = /^[a-z0-9]+(?:_[a-z0-9]+)*_([a-z]{2})$/;
+/** O `cityId` gravado, se servir para o envio por cidade (mesma regra de `ufDoCityId` das Notificações). */
+export const cityIdGravado = (d: Dados): { id: string; uf: string } | null => {
+  const loc = (typeof d.location === "object" && d.location !== null ? d.location : {}) as Dados;
+  const id = loc.cityId;
+  if (typeof id !== "string" || id.length > 80) return null;
+  const uf = ID_LOCAL.exec(id)?.[1].toUpperCase();
+  return uf && UF_SET.has(uf) ? { id, uf } : null;
+};
+const nomeLimpo = (v: unknown, max: number): string => {
+  if (typeof v !== "string") return "";
+  const t = v.replace(/\s+/g, " ").trim();
+  return t.length <= max ? t : "";
+};
 
 /** Soma um perfil nos totais (muda `acc`). */
 export const somarPerfil = (acc: Acumulado, d: Dados): void => {
@@ -107,20 +135,60 @@ export const somarPerfil = (acc: Acumulado, d: Dados): void => {
   }
   acc.perfis++;
   const loc = localizacaoDoPerfil(d);
-  if (!loc) {
-    acc.semLocalizacao++;
-    return;
+  const gravado = cityIdGravado(d);
+  let noMapa = "";
+  if (!loc) acc.semLocalizacao++;
+  else {
+    acc.porEstado[loc.uf] = (acc.porEstado[loc.uf] ?? 0) + 1;
+    if (loc.id) {
+      // sem id: sabe o estado, não a cidade (conta só no estado)
+      const atual = acc.cidades[loc.id];
+      if (atual) {
+        atual[0]++;
+        if (!atual[1] && loc.cidade) atual[1] = loc.cidade;
+        noMapa = loc.id;
+      } else if (acc.nCidades < CIDADES_ACUMULADAS_MAX) {
+        acc.cidades[loc.id] = [1, loc.cidade, loc.uf];
+        acc.nCidades++;
+        noMapa = loc.id;
+      } else acc.outras++;
+    }
   }
-  acc.porEstado[loc.uf] = (acc.porEstado[loc.uf] ?? 0) + 1;
-  if (!loc.id) return; // sabe o estado, não a cidade: conta só no estado
-  const atual = acc.cidades[loc.id];
-  if (atual) {
-    atual[0]++;
-    if (!atual[1] && loc.cidade) atual[1] = loc.cidade;
-  } else if (acc.nCidades < CIDADES_ACUMULADAS_MAX) {
-    acc.cidades[loc.id] = [1, loc.cidade, loc.uf];
-    acc.nCidades++;
-  } else acc.outras++;
+  if (gravado && gravado.id === noMapa) return; // o caso comum: o mesmo id serve aos dois
+  if (noMapa) acc.derivados[noMapa] = (acc.derivados[noMapa] ?? 0) + 1;
+  if (gravado) {
+    const x = acc.extras[gravado.id];
+    if (x) x[0]++;
+    else acc.extras[gravado.id] = [1, nomeLimpo((d.location as Dados).city, 60), gravado.uf];
+  }
+};
+
+export interface Local { cityId: string; cidade: string; uf: string; usuarios: number }
+export interface Locais { geradoEm: number; locais: Local[]; semCidade: number; total: number }
+
+/** A lista de cidades das Notificações a partir da mesma soma do mapa (contas ativas por `cityId` gravado). */
+export const locaisDoAcumulado = (acc: Acumulado, agora: number): Locais => {
+  const porId = new Map<string, Local>();
+  const nome = (cidade: string, id: string) => cidade.slice(0, 60) || id.slice(0, -3).replace(/_/g, " ");
+  for (const [id, [total, cidade, uf]] of Object.entries(acc.cidades)) {
+    const usuarios = total - (acc.derivados[id] ?? 0);
+    if (usuarios > 0) porId.set(id, { cityId: id, cidade: nome(nomeLimpo(cidade, 80), id), uf, usuarios });
+  }
+  for (const [id, [n, cidade, uf]] of Object.entries(acc.extras)) {
+    const atual = porId.get(id);
+    if (atual) atual.usuarios += n;
+    else porId.set(id, { cityId: id, cidade: nome(cidade, id), uf, usuarios: n });
+  }
+  const locais = [...porId.values()].sort((a, b) => a.uf.localeCompare(b.uf) || a.cidade.localeCompare(b.cidade, "pt-BR"));
+  const comCidade = locais.reduce((s, l) => s + l.usuarios, 0);
+  return { geradoEm: agora, locais, semCidade: Math.max(acc.perfis - comCidade, 0), total: acc.perfis };
+};
+
+/** Soma de uma vez (perfis já lidos): o mapa e a lista de locais da mesma leitura. */
+export const agregarTudo = (perfis: Iterable<Dados>, agora: number): { mapa: MapaUsuarios; locais: Locais } => {
+  const acc = novoAcumulado();
+  for (const d of perfis) somarPerfil(acc, d);
+  return { mapa: fecharMapa(acc, agora, false), locais: locaisDoAcumulado(acc, agora) };
 };
 
 /** Fecha os totais no formato do mapa salvo. */
@@ -160,7 +228,13 @@ export const lerAcumulado = (json: unknown): Acumulado | null => {
     for (const [id, v] of Object.entries(a.cidades as Dados)) {
       if (ID_CIDADE.test(id) && Array.isArray(v) && UF_SET.has(String(v[2]))) cidades[id] = [numero(v[0]), texto(v[1], 80), String(v[2])];
     }
-    return { perfis: numero(a.perfis), semLocalizacao: numero(a.semLocalizacao), ignorados: numero(a.ignorados), porEstado, cidades, outras: numero(a.outras), nCidades: Object.keys(cidades).length };
+    const derivados: Record<string, number> = {};
+    if (typeof a.derivados === "object" && a.derivados !== null) for (const [id, n] of Object.entries(a.derivados as Dados)) if (ID_CIDADE.test(id)) derivados[id] = numero(n);
+    const extras: Acumulado["extras"] = {};
+    if (typeof a.extras === "object" && a.extras !== null) {
+      for (const [id, v] of Object.entries(a.extras as Dados)) if (ID_LOCAL.test(id) && Array.isArray(v) && UF_SET.has(String(v[2]))) extras[id] = [numero(v[0]), texto(v[1], 60), String(v[2])];
+    }
+    return { perfis: numero(a.perfis), semLocalizacao: numero(a.semLocalizacao), ignorados: numero(a.ignorados), porEstado, cidades, outras: numero(a.outras), nCidades: Object.keys(cidades).length, derivados, extras };
   } catch {
     return null;
   }
@@ -289,15 +363,19 @@ async function executarGeracao(db: Firestore, adminUid: string, opcoes: OpcoesGe
   }
 
   // 3b) Publicação protegida: só a dona da reserva publica, e nunca por cima de um mapa mais novo.
+  //     Varredura completa também publica a lista de cidades das Notificações (mesma leitura, nenhum perfil a mais).
   const mapa = fecharMapa(acc, agora(), parcial);
+  const refLocais = db.doc(DOC_LOCAIS);
   const publicou = await db.runTransaction(async (t) => {
-    const [snapMapa, snapGeracao] = await t.getAll(refMapa, refGeracao);
+    const [snapMapa, snapGeracao, snapLocais] = await t.getAll(refMapa, refGeracao, refLocais);
     const g = (snapGeracao.exists ? snapGeracao.data() : undefined) as Dados | undefined;
     if (!g || g.id !== id) return false;
     const salvo = (snapMapa.exists ? snapMapa.data() : undefined) as Dados | undefined;
     t.delete(refGeracao);
     if (salvo && geradoEmDe(salvo) >= mapa.geradoEm) return false;
     t.set(refMapa, { ...mapa, iniciadoEm: reserva.iniciadoEm, geradoPor: adminUid, salvoEm: FieldValue.serverTimestamp() });
+    const locaisSalvos = (snapLocais.exists ? snapLocais.data() : undefined) as Dados | undefined;
+    if (!parcial && geradoEmDe(locaisSalvos) < mapa.geradoEm) t.set(refLocais, { ...locaisDoAcumulado(acc, mapa.geradoEm), reconstruindoAte: 0 });
     return true;
   });
   console.log(JSON.stringify({ evt: publicou ? "mapa_usuarios_gerado" : "mapa_usuarios_descartado", perfis: mapa.perfis, cidades: mapa.cidades.length, parcial }));

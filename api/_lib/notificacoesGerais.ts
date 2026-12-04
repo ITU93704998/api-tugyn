@@ -9,6 +9,7 @@ import {
 } from "./push";
 import { COLECAO_RECIBOS, enviarAviso, reciboPendente } from "./pushEnvio";
 import { dentroDoLimite } from "./rateLimit";
+import { DOC_LOCAIS, DOC_MAPA, agregarTudo } from "./mapaUsuarios";
 
 /**
  * Notificações do painel para os usuários do app (Tugyn APP › Notificações): POST /api/version?resource=notificacoes, só `admin`.
@@ -39,7 +40,7 @@ export const TEXTO_MAX = 180;
 export const MAX_DISPOSITIVOS = 5000;
 export const LOCAIS_VALIDADE_MS = 24 * 3600_000;
 export const LOCAIS_ATUALIZAR_MIN_MS = 10 * 60_000;
-const LOCAIS_DOC = "adminCache/locaisUsuarios";
+const LOCAIS_DOC = DOC_LOCAIS;
 const CAMPANHAS = "notificacoesGerais";
 const LOTE_TAMANHO = 100;
 const PAGINA_USUARIOS = 300;
@@ -233,9 +234,21 @@ export async function lerLocais(db: Firestore, atualizar: boolean, agora = Date.
     await ref.set({ reconstruindoAte: 0 }, { merge: true }).catch(() => undefined);
     throw erro;
   }
-  const locais = agruparLocais(perfis, agora);
+  // Mesma leitura, dois resultados: a lista de locais e o mapa de usuários do painel (que deixa de precisar varrer de novo).
+  const { mapa, locais } = agregarTudo(perfis, agora);
   await ref.set({ ...locais, reconstruindoAte: 0 });
+  await publicarMapa(db, mapa).catch((erro) => console.warn(JSON.stringify({ evt: "mapa_pela_lista_falhou", message: (erro as Error)?.message ?? String(erro) })));
   return locais;
+}
+
+/** Publica o mapa montado pela lista de locais, nunca por cima de um mais novo (o "Gerar mapa" tem a mesma proteção). */
+async function publicarMapa(db: Firestore, mapa: ReturnType<typeof agregarTudo>["mapa"]): Promise<void> {
+  const ref = db.doc(DOC_MAPA);
+  await db.runTransaction(async (tx) => {
+    const salvo = (await tx.get(ref)).data() as { geradoEm?: unknown } | undefined;
+    if (Number(salvo?.geradoEm ?? 0) >= mapa.geradoEm) return;
+    tx.set(ref, { ...mapa, iniciadoEm: mapa.geradoEm, geradoPor: "lista-de-locais" });
+  });
 }
 
 export const rotuloDoAlvo = (alvo: Alvo): string =>

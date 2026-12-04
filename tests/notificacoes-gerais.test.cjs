@@ -344,3 +344,16 @@ test('destino vai nos dados do aviso, muda o hash do pedido e aparece no histór
   assert.equal(N.progressoDe('x', { schema: 2, fase: 'concluido', destino: { rotulo: 'Turma: abc' } }).destino, 'Turma: abc');
   assert.equal(N.progressoDe('x', { schema: 2, fase: 'concluido' }).destino, '');
 });
+
+test('locais: a mesma leitura publica o mapa de usuários do painel, sem passar por cima de um mais novo', async () => {
+  const db = cenario();
+  await N.lerLocais(db, false, AGORA);
+  const mapa = db.dados.get('sistema/mapaUsuarios');
+  assert.equal(mapa.geradoEm, AGORA);
+  assert.equal(mapa.perfis, 5);
+  assert.equal(mapa.geradoPor, 'lista-de-locais');
+  assert.deepEqual(mapa.porEstado, { TO: 3, GO: 1 });
+  const novo = banco({ ...Object.fromEntries(cenario().dados), 'sistema/mapaUsuarios': { geradoEm: AGORA + 1, perfis: 99 } });
+  await N.lerLocais(novo, false, AGORA);
+  assert.equal(novo.dados.get('sistema/mapaUsuarios').perfis, 99);
+});
