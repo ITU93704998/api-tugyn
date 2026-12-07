@@ -162,3 +162,19 @@ test('times: app fechado logo depois de salvar — o gatilho sozinho entrega',as
   await f.outbox.enqueueEvent(f.db,event,f.options.now());await f.outbox.dispatchEvent(f.db,ledger(f,event),f.options);
   assert.equal(f.calls.length,1);assert.equal(f.get(ledger(f,event).path).state,'done');
 });
+test('lista de espera: quem subiu da fila recebe "Abriu vaga" (e o organizador o aviso de sempre); confirmação comum não',()=>{
+  const f=fixture(),antes={status:'aberta',criadoPor:'owner',vagas:2,confirmados:{beto:{nome:'Beto'}},espera:{ana:{nome:'Ana'}}};
+  const depois={...antes,confirmados:{beto:{nome:'Beto'},ana:{nome:'Ana',daEspera:true}},espera:{}};
+  const events=f.events.gameEvents(change(f,antes,depois),'20261030',turma,depois,f.options.now());
+  const vaga=events.find(e=>e.aviso.evento==='lista_espera_vaga');
+  assert.ok(vaga,'aviso da vaga');
+  assert.deepEqual(Array.from(vaga.aviso.recipientUids),['ana']);
+  assert.equal(vaga.aviso.draft.data.tipo,'lista_espera_vaga');
+  assert.equal(vaga.aviso.draft.data.turmaId,'turma');
+  assert.match(vaga.aviso.draft.title,/Abriu vaga/);
+  assert.ok(events.some(e=>e.aviso.evento==='presenca_confirmada'));
+  const comum={...antes,confirmados:{beto:{nome:'Beto'},ana:{nome:'Ana'}}};
+  assert.equal(f.events.gameEvents(change(f,antes,comum),'20261030',turma,comum,f.options.now()).some(e=>e.aviso.evento==='lista_espera_vaga'),false);
+  const saiu={...depois,confirmados:{beto:{nome:'Beto'}}};
+  assert.equal(f.events.gameEvents(change(f,antes,depois),'20261030',turma,saiu,f.options.now()).some(e=>e.aviso.evento==='lista_espera_vaga'),false,'já desistiu: não avisa');
+});

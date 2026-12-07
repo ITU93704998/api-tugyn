@@ -180,7 +180,9 @@ export interface PushDraft {
       /** Resposta do suporte num relato (Meus relatos): o toque abre a conversa. */
       | "relato_resposta"
       /** Financeiro da turma: lembrete da mensalidade (2 dias antes, no dia e 3 dias depois). O toque abre "Meus pagamentos". */
-      | "financeiro_lembrete";
+      | "financeiro_lembrete"
+      /** Lista de espera do Jogo do dia: a pessoa subiu da fila para a lista. O toque abre a turma. */
+      | "lista_espera_vaga";
     /** Vazio nos avisos de desafio e de time. */
     turmaId: string;
     /** Só nos avisos de time: o toque abre o time (ou a convocação). */
@@ -319,6 +321,30 @@ export const authorizeAttendanceConfirmed = (callerUid: string, turmaId: string,
       title: "Presença confirmada",
       body: `${sanitizeText((presenca as { nome?: unknown }).nome, NAME_MAX, "Um jogador")} confirmou presença na partida de ${amanha ? "amanhã" : "hoje"} da turma ${sanitizeText(turma.nome, NAME_MAX, "sua turma")}.`,
       data: { tipo: "presenca_confirmada", turmaId },
+    },
+  };
+};
+
+/**
+ * Lista de espera: `uid` subiu da fila para a lista de hoje (confirmação com `daEspera: true`, gravada pela Cloud Function).
+ * Lido do documento relido agora: quem já desistiu não recebe. Só membro da turma.
+ */
+export const authorizeVagaDaEspera = (uid: string, turmaId: string, diaId: string, turma: TurmaForPush | null, jogo: JogoForPush | null): Authorization => {
+  if (!turma) return fail(404, "Turma nao encontrada.");
+  if (!isActive(turma)) return fail(409, "Esta turma esta encerrada.");
+  if (!Array.isArray(turma.participantes) || !turma.participantes.includes(uid)) return fail(403, "Nao participa desta turma.");
+  if (!jogo || jogo.status !== "aberta") return fail(409, "A partida nao esta aberta.");
+  const confirmados = jogo.confirmados;
+  const presenca = typeof confirmados === "object" && confirmados !== null && !Array.isArray(confirmados) ? (confirmados as Record<string, unknown>)[uid] : null;
+  if (typeof presenca !== "object" || presenca === null || (presenca as { daEspera?: unknown }).daEspera !== true) return fail(409, "Nao subiu da fila.");
+  return {
+    ok: true,
+    recipientUid: uid,
+    dedupeKey: `lista_espera_vaga_${turmaId}_${diaId}_${uid}`,
+    draft: {
+      title: "Abriu vaga, você está dentro!",
+      body: `Você saiu da lista de espera e entrou na partida da turma ${sanitizeText(turma.nome, NAME_MAX, "sua turma")}. Se não puder ir, desista para liberar a vaga.`,
+      data: { tipo: "lista_espera_vaga", turmaId },
     },
   };
 };

@@ -54,6 +54,43 @@ export function momentoDoLembrete(hoje: string, vencimentoDia: number): { moment
   return null;
 }
 
+type Termos = { mensalidade: number; vencimentoDia: number };
+const termoValido = (t: unknown): t is Termos => {
+  const x = t as Partial<Termos> | null;
+  return Boolean(x) && Number.isInteger(x?.mensalidade) && (x?.mensalidade as number) >= 0 && (x?.mensalidade as number) <= 100_000
+    && Number.isInteger(x?.vencimentoDia) && (x?.vencimentoDia as number) >= 1 && (x?.vencimentoDia as number) <= 28;
+};
+
+/**
+ * Valor e vencimento de um mês: o primeiro registro de `termosAnteriores` (gravado pelo app ao mudar a configuração;
+ * chave = último mês em que valeu) que cobre o mês; senão, a configuração atual. Mesma regra do app (dominio.ts).
+ */
+const termosDoMes = (cfg: Dados, mes: string): Termos | null => {
+  const anteriores = cfg.termosAnteriores && typeof cfg.termosAnteriores === "object" ? (cfg.termosAnteriores as Record<string, unknown>) : {};
+  const ate = Object.keys(anteriores).filter((m) => /^\d{4}-\d{2}$/.test(m) && m >= mes && termoValido(anteriores[m])).sort()[0];
+  if (ate) return anteriores[ate] as Termos;
+  const atual = { mensalidade: cfg.mensalidade, vencimentoDia: cfg.vencimentoDia };
+  return termoValido(atual) ? atual : null;
+};
+
+/**
+ * Qual lembrete sai hoje, já com o valor e o vencimento do mês da mensalidade (mudar a configuração no começo do mês não
+ * troca o "3 dias depois" do mês passado). Null quando hoje não é nenhum dos 3 momentos.
+ */
+export function lembreteDoDia(hoje: string, cfg: Dados): ({ momento: MomentoLembrete; mes: string } & Termos) | null {
+  const hojeMs = diaUTC(hoje);
+  const mesHoje = hoje.slice(0, 7);
+  for (const mes of [somarMes(mesHoje, -1), mesHoje, somarMes(mesHoje, 1)]) {
+    const termos = termosDoMes(cfg, mes);
+    if (!termos) continue;
+    const venc = diaUTC(vencimentoDoMes(mes, termos.vencimentoDia));
+    for (const momento of ["antes", "dia", "depois"] as const) {
+      if (venc + DESLOCAMENTO[momento] * DIA_MS === hojeMs) return { momento, mes, mensalidade: termos.mensalidade, vencimentoDia: termos.vencimentoDia };
+    }
+  }
+  return null;
+}
+
 const reais = (centavos: number): string => new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(centavos / 100);
 const curto = (v: unknown, max: number): string => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max) : "");
 
@@ -107,7 +144,7 @@ export async function lembretesFinanceiro(
     if (c.id !== "config" || !turmaRef || turmaRef.parent.id !== "turmas") return [];
     const cfg = (c.data() ?? {}) as Dados;
     if (cfg.ativo !== true) return [];
-    const quando = momentoDoLembrete(hoje, Number(cfg.vencimentoDia));
+    const quando = lembreteDoDia(hoje, cfg);
     return quando ? [{ turmaRef, cfg, quando }] : [];
   });
   let avisos = 0, pessoas = 0, semAssinatura = 0;
@@ -127,8 +164,8 @@ export async function lembretesFinanceiro(
       ]);
       const pagou = new Set(pagas.docs.map((m) => (m.data() ?? {}).participanteId));
       const devem = mensalistas.docs.map((m) => m.id).filter((uid) => membros.has(uid) && uid !== turma.creatorId && !pagou.has(uid));
-      const [dd, mm] = [vencimentoDoMes(quando.mes, Number(cfg.vencimentoDia)).slice(8, 10), quando.mes.slice(5, 7)];
-      const [titulo, texto] = textoDoLembrete(quando.momento, curto(turma.nome, 50), centavos(cfg.mensalidade), `${dd}/${mm}`);
+      const [dd, mm] = [vencimentoDoMes(quando.mes, quando.vencimentoDia).slice(8, 10), quando.mes.slice(5, 7)];
+      const [titulo, texto] = textoDoLembrete(quando.momento, curto(turma.nome, 50), quando.mensalidade, `${dd}/${mm}`);
       const aviso = avisoDoLembrete(turmaRef.id, quando.mes, quando.momento, devem, titulo, texto);
       if (!aviso) return;
       avisos++;

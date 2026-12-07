@@ -15,6 +15,8 @@ import { mexeNosTrofeus, sincronizarTrofeusCampeonato } from "../../api/_lib/tro
 import { cancelarJogosAbandonados as cancelarAbandonados } from "../../api/_lib/campeonatoAbandonado";
 import { avisosAgendadosCT } from "../../api/_lib/campeonatosTimesServico";
 import { lembretesFinanceiro } from "../../api/_lib/financeiroLembretes";
+import { NOVIDADE_LISTA_ESPERA, planejarPromocao, promoverListaDeEspera as promoverFila } from "../../api/_lib/listaDeEspera";
+import { novidadeLigadaNoServidor } from "../../api/_lib/novidadesServidor";
 
 if (!getApps().length) initializeApp();
 const db = getFirestore();
@@ -50,6 +52,17 @@ export const captureTurmaGameNotification = onDocumentWritten({ ...triggerOption
   const [turma, current] = await Promise.all([db.doc(`turmas/${event.params.turmaId}`).get(), event.data.after.ref.get()]);
   const change: Change = { id: event.id, source: event.source, timeMs: event.data.after.updateTime?.toMillis() ?? Date.parse(event.time), turmaId: event.params.turmaId, before, after };
   for (const planned of gameEvents(change, event.params.dayId, turma.data() ?? null, current.data() ?? null, Date.now())) await enqueueEvent(db, planned);
+});
+
+// Lista de espera do Jogo do dia: abriu vaga (desistência, organizador tirou alguém ou aumentou as vagas) e há fila =
+// sobe o primeiro numa transação. O aviso "Abriu vaga" sai pela função acima (confirmação nova com daEspera). Sai cedo, sem
+// ler nada, quando o jogo não tem fila ou não tem vaga sobrando; só depois confere a novidade "lista-de-espera" no painel.
+export const promoverListaDeEspera = onDocumentWritten({ ...triggerOptions, document: "turmas/{turmaId}/jogos/{dayId}" }, async event => {
+  if (!event.data?.after.exists || !safe(event.params.turmaId) || !/^\d{8}$/.test(event.params.dayId)) return;
+  if (!planejarPromocao(event.data.after.data() ?? {}, Date.now()).length) return;
+  if (!(await novidadeLigadaNoServidor(db, NOVIDADE_LISTA_ESPERA))) return;
+  const subiram = await promoverFila(db, event.params.turmaId, event.params.dayId);
+  if (subiram.length) console.log(JSON.stringify({ evt: "lista_espera_promocao", turmaId: event.params.turmaId, dia: event.params.dayId, n: subiram.length }));
 });
 
 // Times: convocação, pedido pelo link e aprovação viram aviso a partir da mudança salva (antes dependiam do app chamar a API

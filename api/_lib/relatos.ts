@@ -8,9 +8,10 @@ import { getAuth } from "firebase-admin/auth";
 import { avisarRelatoNovo } from "./relatosAvisos";
 import { FUNCAO_DESLIGADA } from "./sistema";
 import {
-  RecusaConversa, avisarAdminsDaResposta, listarMeusRelatos, marcarResolvidoPeloUsuario, parseIdMensagem, parseMensagem,
-  respostaNoAppLigada, responderComoUsuario,
+  NOVIDADE_RELATOS_ESPERA, RecusaConversa, avisarAdminsDaResposta, listarMeusRelatos, marcarResolvidoPeloUsuario, parseIdMensagem,
+  parseMensagem, respostaNoAppLigada, responderComoUsuario,
 } from "./relatosConversa";
+import { novidadeLigadaNoServidor } from "./novidadesServidor";
 
 const ID_RELATO = /^[A-Za-z0-9]{1,64}$/;
 
@@ -33,8 +34,10 @@ async function handleConversa(req: VercelRequest, res: VercelResponse, uid: stri
       const idMensagem = parseIdMensagem(body.idMensagem);
       if (!idMensagem) return res.status(400).json({ error: "Atualize o app para responder." });
       // Reenvio, cota (20 a cada 24 h) e gravação na mesma transação: reenvio devolve o relato sem gastar a cota de novo.
-      const { relato, nova } = await responderComoUsuario(db, uid, id, texto, idMensagem);
-      if (nova) await avisarAdminsDaResposta(db, getAuth(getFirebaseApp()), id, relato.mensagens.length);
+      // Novidade "relatos-espera": no máximo 3 mensagens seguidas sem resposta e um aviso por sequência (as seguintes não avisam).
+      const espera = await novidadeLigadaNoServidor(db, NOVIDADE_RELATOS_ESPERA);
+      const { relato, nova, primeiraDaSequencia } = await responderComoUsuario(db, uid, id, texto, idMensagem, undefined, { limitarSeguidas: espera });
+      if (nova && (!espera || primeiraDaSequencia)) await avisarAdminsDaResposta(db, getAuth(getFirebaseApp()), id, relato.mensagens.length);
       return res.status(200).json({ relato });
     }
     return res.status(400).json({ error: "Ação inválida." });

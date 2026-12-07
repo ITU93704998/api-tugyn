@@ -191,3 +191,12 @@ test('rotina: sem opção, confere no painel os interruptores "financeiro" e "fi
   assert.deepEqual(limpo(idsConferidos), [['financeiro', 'financeiro-lembretes']]);
   assert.equal(enviados.length, 1);
 });
+
+test('momento com termos por mês: "depois" do mês passado usa o vencimento e o valor que valiam naquele mês', () => {
+  // Em dezembro o vencimento mudou de 28 para 10; o lembrete "3 dias depois" de novembro (venceu dia 28) sai em 01/12.
+  const cfg = { mensalidade: 12000, vencimentoDia: 10, termosAnteriores: { '2026-11': { mensalidade: 9000, vencimentoDia: 28 } } };
+  assert.deepEqual(limpo(L.lembreteDoDia('2026-12-01', cfg)), { momento: 'depois', mes: '2026-11', mensalidade: 9000, vencimentoDia: 28 });
+  assert.deepEqual(limpo(L.lembreteDoDia('2026-12-08', cfg)), { momento: 'antes', mes: '2026-12', mensalidade: 12000, vencimentoDia: 10 });
+  assert.equal(L.lembreteDoDia('2026-11-28', { mensalidade: 12000, vencimentoDia: 10 }), null, 'sem termos: só o vencimento atual');
+  assert.equal(L.lembreteDoDia('2026-12-01', { ...cfg, termosAnteriores: { '2026-11': { mensalidade: 'x', vencimentoDia: 28 } } }), null, 'termo inválido é ignorado');
+});

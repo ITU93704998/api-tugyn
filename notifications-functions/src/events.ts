@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   authorizeAttendanceConfirmed, authorizeGameOpened, authorizeJoinApproved, authorizeJoinRequest,
-  authorizeTimeAprovado, authorizeTimeConvocacao, authorizeTimePedido,
+  authorizeTimeAprovado, authorizeTimeConvocacao, authorizeTimePedido, authorizeVagaDaEspera,
   DEDUPE_MS, DEDUPE_PARTIDA_MS, DEDUPE_TIME_MS, diaDeBrasilia, type TimeForPush,
 } from "../../api/_lib/push";
 import type { Aviso } from "../../api/_lib/pushEnvio";
@@ -52,6 +52,11 @@ export function gameEvents(change: Change, dayId: string, turma: Data | null, cu
     if (!uid(actor) || Object.prototype.hasOwnProperty.call(previous, actor)) continue;
     const auth = authorizeAttendanceConfirmed(actor, change.turmaId, dayId, turma, current);
     if (auth.ok) events.push(plan(change, "presenca_confirmada", actor, { evento: "presenca_confirmada", turmaId: change.turmaId, dedupeKey: auth.dedupeKey, dedupeMs: DEDUPE_PARTIDA_MS, recipientUids: [auth.recipientUid], dedupeUid: actor, draft: auth.draft }));
+    // Lista de espera: quem subiu da fila (gravado pela Cloud Function com daEspera) recebe "Abriu vaga".
+    if (object(object(change.after.confirmados)[actor]).daEspera === true) {
+      const vaga = authorizeVagaDaEspera(actor, change.turmaId, dayId, turma, current);
+      if (vaga.ok) events.push(plan(change, "lista_espera_vaga", actor, { evento: "lista_espera_vaga", turmaId: change.turmaId, dedupeKey: vaga.dedupeKey, dedupeMs: DEDUPE_PARTIDA_MS, recipientUids: [vaga.recipientUid], dedupeUid: actor, draft: vaga.draft }));
+    }
   }
   return events;
 }

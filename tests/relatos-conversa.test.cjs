@@ -204,3 +204,43 @@ test('cota corrompida (n = 999 com data válida, ou contagem em texto) não bloq
     assert.deepEqual({ ...db.docs['relatosCota/dono'] }, { uid: 'dono', inicio: agora, n: 1 });
   }
 });
+
+// ─── Relatos aguardando o suporte (novidade "relatos-espera") ─────────────────
+const eq = (texto, em = 1) => ({ texto, em, por: 'adm', canal: 'app', autor: 'equipe' });
+const us = (texto, em = 1) => ({ texto, em, por: '', canal: 'app', autor: 'usuario', idMensagem: `msg_${String(em).padStart(8, '0')}` });
+
+test('seguidas: sem resposta da equipe, a mensagem que abriu o relato conta; depois da equipe, zera', () => {
+  assert.equal(C.MAX_SEGUIDAS_USUARIO, 3);
+  assert.equal(C.mensagensSeguidasDoUsuario([]), 1);
+  assert.equal(C.mensagensSeguidasDoUsuario([us('a', 2)]), 2);
+  assert.equal(C.mensagensSeguidasDoUsuario([us('a', 2), eq('ok', 3)]), 0);
+  assert.equal(C.mensagensSeguidasDoUsuario([us('a', 2), eq('ok', 3), us('b', 4)]), 1);
+  assert.equal(C.mensagensSeguidasDoUsuario('lixo'), 1);
+});
+
+test('limite: com limitarSeguidas, a 4ª seguida é recusada sem gravar; sem a opção, segue como hoje', async () => {
+  const db = banco({ uid: 'dono', categoria: 'erro', texto: 'abertura', status: 'aberto', respostas: [us('a', 2), us('b', 3)] });
+  await assert.rejects(
+    C.responderComoUsuario(db, 'dono', 'r1', 'e aí?', 'msg_00000009', 1000, { limitarSeguidas: true }),
+    (e) => e.status === 429 && /Já recebemos suas mensagens/.test(e.message),
+  );
+  assert.equal(db.dados.respostas.length, 2);
+  const { nova } = await C.responderComoUsuario(db, 'dono', 'r1', 'e aí?', 'msg_00000009', 1000);
+  assert.equal(nova, true);
+});
+
+test('limite: depois da resposta da equipe, volta a poder mandar até 3', async () => {
+  const db = banco({ uid: 'dono', categoria: 'erro', texto: 'abertura', status: 'respondido', respostas: [us('a', 2), us('b', 3), eq('ok', 4)] });
+  for (let i = 0; i < 3; i++) await C.responderComoUsuario(db, 'dono', 'r1', `m${i}`, `msg_0000010${i}`, 1000 + i, { limitarSeguidas: true });
+  await assert.rejects(C.responderComoUsuario(db, 'dono', 'r1', 'm3', 'msg_00000103', 2000, { limitarSeguidas: true }), (e) => e.status === 429);
+});
+
+test('aviso: primeiraDaSequencia só quando a mensagem anterior é da equipe (a abertura já avisou)', async () => {
+  const db = banco({ uid: 'dono', categoria: 'erro', texto: 'abertura', status: 'respondido', respostas: [eq('ok', 2)] });
+  const a = await C.responderComoUsuario(db, 'dono', 'r1', 'ainda não', 'msg_00000201', 1000, { limitarSeguidas: true });
+  assert.equal(a.primeiraDaSequencia, true);
+  const b = await C.responderComoUsuario(db, 'dono', 'r1', 'mais info', 'msg_00000202', 1001, { limitarSeguidas: true });
+  assert.equal(b.primeiraDaSequencia, false);
+  const novo = banco({ uid: 'dono', categoria: 'erro', texto: 'abertura', status: 'aberto', respostas: [] });
+  assert.equal((await C.responderComoUsuario(novo, 'dono', 'r1', 'detalhe', 'msg_00000203', 1002)).primeiraDaSequencia, false);
+});

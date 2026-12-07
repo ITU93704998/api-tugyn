@@ -148,14 +148,40 @@ export const parseIdMensagem = (v: unknown): string | null => (typeof v === "str
 const temMensagem = (respostas: unknown, idMensagem: string): boolean =>
   Array.isArray(respostas) && respostas.some((r) => typeof r === "object" && r !== null && (r as Dados).idMensagem === idMensagem && (r as Dados).autor === "usuario");
 
+/** Novidade do painel: conversa "aguardando o suporte" (limite de mensagens seguidas e um aviso por sequência). */
+export const NOVIDADE_RELATOS_ESPERA = "relatos-espera";
+/** Mensagens seguidas do usuário sem resposta da equipe (contando a que abriu o relato). */
+export const MAX_SEGUIDAS_USUARIO = 3;
+export const MENSAGEM_AGUARDE_SUPORTE = "Já recebemos suas mensagens. Aguarde a resposta do suporte.";
+
+/**
+ * Quantas mensagens do usuário estão no fim da conversa, sem resposta da equipe depois. Sem nenhuma mensagem da equipe,
+ * a mensagem que abriu o relato também conta (ela já avisou os administradores).
+ */
+export const mensagensSeguidasDoUsuario = (respostas: unknown): number => {
+  const lista = Array.isArray(respostas) ? respostas : [];
+  let n = 0;
+  for (let i = lista.length - 1; i >= 0; i--) {
+    const r = lista[i] as { autor?: unknown } | null;
+    if (r && typeof r === "object" && r.autor === "usuario") n++;
+    else return n;
+  }
+  return n + 1;
+};
+
 /**
  * A pessoa responde a equipe: entra na conversa e o relato volta a "aberto". Só o dono do relato.
  * `nova`: false quando o mesmo `idMensagem` já estava gravado (reenvio): nada muda, não gasta a cota e não avisa de novo.
  * Reenvio, cota e gravação acontecem na MESMA transação: tentativas simultâneas são serializadas pelo Firestore.
+ * `limitarSeguidas` (novidade "relatos-espera"): recusa a partir de `MAX_SEGUIDAS_USUARIO` mensagens seguidas sem resposta.
+ * `primeiraDaSequencia`: a mensagem anterior era da equipe (só essa avisa os administradores, com a novidade ligada).
  */
-export async function responderComoUsuario(db: Firestore, uid: string, id: string, texto: string, idMensagem: string, agoraFixo?: number): Promise<{ relato: MeuRelato; nova: boolean }> {
+export async function responderComoUsuario(
+  db: Firestore, uid: string, id: string, texto: string, idMensagem: string, agoraFixo?: number, opcoes: { limitarSeguidas?: boolean } = {},
+): Promise<{ relato: MeuRelato; nova: boolean; primeiraDaSequencia: boolean }> {
   const ref = db.doc(`${RELATOS}/${id}`);
   const cotaRef = db.doc(`${COTA_RESPOSTAS}/${uid}`);
+  let primeiraDaSequencia = false;
   const nova = await db.runTransaction(async (tx) => {
     // O horário é lido a CADA tentativa da transação (ela pode ser repetida bem depois da chamada).
     const agora = agoraFixo ?? Date.now();
@@ -164,6 +190,9 @@ export async function responderComoUsuario(db: Firestore, uid: string, id: strin
     if (temMensagem(snap.get("respostas"), idMensagem)) return false;
     const respostas = Array.isArray(snap.get("respostas")) ? (snap.get("respostas") as unknown[]) : [];
     if (respostas.length >= MENSAGENS_MAX) throw new RecusaConversa(409, "Esta conversa ficou longa demais. Envie um relato novo em Configurações.");
+    const seguidas = mensagensSeguidasDoUsuario(respostas);
+    if (opcoes.limitarSeguidas && seguidas >= MAX_SEGUIDAS_USUARIO) throw new RecusaConversa(429, MENSAGEM_AGUARDE_SUPORTE);
+    primeiraDaSequencia = seguidas === 0;
     const inicio: unknown = cota.exists ? cota.get("inicio") : undefined;
     const n: unknown = cota.exists ? cota.get("n") : undefined;
     const janelaValida = janelaDaCotaValida(inicio, n, agora);
@@ -178,7 +207,7 @@ export async function responderComoUsuario(db: Firestore, uid: string, id: strin
     return true;
   });
   const depois = await ref.get();
-  return { relato: meuRelatoDe(id, depois.data() as Dados), nova };
+  return { relato: meuRelatoDe(id, depois.data() as Dados), nova, primeiraDaSequencia: nova && primeiraDaSequencia };
 }
 
 /** "Resolveu? Sim": a pessoa encerra o relato. */
