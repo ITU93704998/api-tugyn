@@ -1,5 +1,7 @@
 import { FieldValue, type Firestore, Timestamp } from "firebase-admin/firestore";
 import { campoDaTemporada, ehOrganizadorTemporario, turmaAtiva } from "./estatisticas";
+import { assinaturaRecebimentos, mensalidadesDaPartida, normalizarRecebimentos, parseRecebimentos, type Recebimento } from "./financeiroRecebimentos";
+import { novidadeLigadaNoServidor } from "./novidadesServidor";
 import { isSafeUid } from "./validation";
 
 /**
@@ -71,6 +73,11 @@ export interface PartidaEnviada {
    * substituir de propósito). Revisão diferente da gravada: 409 também.
    */
   revisaoEsperada: number | null;
+  /**
+   * Financeiro da turma: o que o organizador recebeu nesta partida (diárias, convidados, mensalidades pagas no dia). Null:
+   * não informado (app antigo ou turma sem financeiro): nada do financeiro é lido nem gravado.
+   */
+  recebimentos: Recebimento[] | null;
 }
 
 export type Negado = { ok: false; status: 400 | 403 | 404 | 409; code: string; error: string; revisaoAtual?: number };
@@ -136,6 +143,8 @@ export const parsePartidaEnviada = (body: Dados): { ok: true; value: PartidaEnvi
     const jogaram = new Set(jogadores.map((j) => j.participanteId));
     faltaram = [...new Set(p.faltaram as string[])].filter((id) => !jogaram.has(id)).sort();
   }
+  const recebimentos = parseRecebimentos(body.recebimentos);
+  if (!recebimentos.ok) return recusa(recebimentos.error);
   const data = texto(p.data, 40);
   return {
     ok: true,
@@ -151,6 +160,7 @@ export const parsePartidaEnviada = (body: Dados): { ok: true; value: PartidaEnvi
       jogadores,
       faltaram,
       revisaoEsperada: typeof rev === "number" ? rev : null,
+      recebimentos: recebimentos.value,
     },
   };
 };
@@ -294,7 +304,11 @@ export type ResultadoEnvio =
  * A transação do envio. Quem pode: o organizador ou o organizador temporário no prazo (`ehOrganizadorTemporario`).
  * Leituras: turma, partida, resumo, o participante de quem envia (temporário) e o de cada jogador antigo/novo.
  */
-export const enviarPartida = async (db: Firestore, uid: string, p: PartidaEnviada, agora = Date.now()): Promise<ResultadoEnvio> => {
+export const enviarPartida = async (db: Firestore, uid: string, enviada: PartidaEnviada, agora = Date.now()): Promise<ResultadoEnvio> => {
+  // Interruptores do painel: com o financeiro (ou só a ligação com a partida) desligado, os recebimentos são ignorados e
+  // a partida é gravada como numa turma sem financeiro. Partida sem recebimentos nem consulta.
+  const p: PartidaEnviada =
+    enviada.recebimentos !== null && !(await novidadeLigadaNoServidor(db, "financeiro", "financeiro-partida")) ? { ...enviada, recebimentos: null } : enviada;
   const turmaRef = db.doc(`turmas/${p.turmaId}`);
   const partidaRef = db.doc(`turmas/${p.turmaId}/partidas/${p.partidaId}`);
   const resumoRef = db.doc(`turmas/${p.turmaId}/resumo/atual`);
@@ -332,12 +346,57 @@ export const enviarPartida = async (db: Firestore, uid: string, p: PartidaEnviad
 
     const nome = p.nome || texto(armazenado?.nome, NOME_MAX) || `Partida ${new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo" }).format(agora)}`;
     const data = p.data || texto(armazenado?.data, 40) || new Date(agora).toISOString();
+    const salvadoEm = millis(armazenado?.salvadoEm);
+    const hoje = diaDeBrasilia(agora);
+    const diaGravado = typeof armazenado?.diaDoJogo === "string" && DIA_DO_JOGO.test(armazenado.diaDoJogo) ? armazenado.diaDoJogo : null;
+    const dataMs = Date.parse(data);
+    const diaPelaData = Number.isFinite(dataMs) ? diaDeBrasilia(dataMs) : diaDeBrasilia(salvadoEm ?? agora);
+    const diaDoJogo = diaGravado ?? (diaPelaData > hoje ? hoje : diaPelaData);
+    // Financeiro: só quando o app mandou os recebimentos, quem envia é o organizador (o temporário não mexe no dinheiro da
+    // turma) e o financeiro está ligado. Os valores e o mês vêm da turma e da partida (normalizarRecebimentos), não do app.
+    // Lê o que estava gravado desta partida e as mensalidades que ela marca agora ou marcava antes (para desfazer as que saíram).
+    const financeiro = p.recebimentos === null || turma.creatorId !== uid ? null : await (async () => {
+      const cfgSnap = await tx.get(db.doc(`turmas/${p.turmaId}/financeiro/config`));
+      const cfg = cfgSnap.exists ? ((cfgSnap.data() ?? {}) as Dados) : null;
+      if (!cfg || cfg.ativo !== true) return null;
+      const centavos = (v: unknown) => (typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 100000 ? v : 0);
+      const recRef = db.doc(`turmas/${p.turmaId}/recebimentosPartida/${p.partidaId}`);
+      const recSnap = await tx.get(recRef);
+      const gravado = recSnap.exists ? ((recSnap.data() ?? {}) as Dados) : null;
+      const itensAntes = parseRecebimentos(gravado?.itens);
+      const antes = itensAntes.ok && itensAntes.value ? itensAntes.value : [];
+      const membros = new Set([...(Array.isArray(turma.participantes) ? turma.participantes : []), turma.creatorId].filter(isSafeUid));
+      const enviados = p.recebimentos as Recebimento[];
+      const pedemMensal = [...new Set(enviados.filter((r) => r.tipo === "mensalidade" && r.participanteId && membros.has(r.participanteId)).map((r) => r.participanteId as string))];
+      const tipos = await Promise.all(pedemMensal.map((id) => tx.get(db.doc(`turmas/${p.turmaId}/financeiroMembros/${id}`))));
+      const mensalistas = new Set(pedemMensal.filter((_, i) => tipos[i].exists && (tipos[i].data() ?? {}).tipo === "mensalista"));
+      const mes = diaDoJogo.slice(0, 7);
+      const recebimentos = normalizarRecebimentos(enviados, {
+        config: { mensalidade: centavos(cfg.mensalidade), diaria: centavos(cfg.diaria), convidado: centavos(cfg.convidado) },
+        membros, mensalistas, mes, antes,
+      });
+      const agoraMens = mensalidadesDaPartida(recebimentos);
+      const chave = (m: { mes: string; participanteId: string }) => `${m.mes}_${m.participanteId}`;
+      const novas = new Set(agoraMens.map(chave));
+      const saem = [...new Set(mensalidadesDaPartida(antes).filter((m) => membros.has(m.participanteId)).map(chave))].filter((k) => !novas.has(k));
+      const todas = [...new Set([...agoraMens.map(chave), ...saem])];
+      const mensRef = (k: string) => db.doc(`turmas/${p.turmaId}/mensalidades/${k}`);
+      const lidas = await Promise.all(todas.map((k) => tx.get(mensRef(k))));
+      const mensalidades = new Map(todas.map((k, i) => [k, lidas[i].exists ? ((lidas[i].data() ?? {}) as Dados) : null]));
+      const assinatura = assinaturaRecebimentos(recebimentos);
+      const assinaturaAntes = typeof gravado?.assinatura === "string" ? gravado.assinatura : assinaturaRecebimentos([]);
+      const total = recebimentos.reduce((soma, r) => soma + r.valor, 0);
+      const totalAntes = typeof gravado?.total === "number" ? gravado.total : 0;
+      const mesAntes = typeof gravado?.data === "string" && DIA_DO_JOGO.test(gravado.data) ? gravado.data.slice(0, 7) : mes;
+      return { recebimentos, recRef, agoraMens, saem, mensRef, mensalidades, chave, assinatura, total, totalAntes, mes, mesAntes, mudou: assinatura !== assinaturaAntes };
+    })();
     const conteudo = { nome, jogadoresPorTime: p.jogadoresPorTime, metodoSorteio: p.metodoSorteio, gerado: p.gerado, jogadores: p.jogadores };
     const faltasAntes = faltasGravadas(armazenado?.faltaram);
     const mudouFaltas = p.faltaram !== null && p.faltaram.join("|") !== faltasAntes.join("|");
     const mudouConteudo =
       !armazenado ||
       mudouFaltas ||
+      financeiro?.mudou === true ||
       assinatura({
         nome: texto(armazenado.nome, NOME_MAX),
         jogadoresPorTime: armazenado.jogadoresPorTime ?? 0,
@@ -346,7 +405,6 @@ export const enviarPartida = async (db: Firestore, uid: string, p: PartidaEnviad
         jogadores: normalizarJogadores(anteriores.filter((j): j is Dados => typeof j === "object" && j !== null)),
       }) !== assinatura(conteudo);
 
-    const salvadoEm = millis(armazenado?.salvadoEm);
     const prazoGravado = millis(armazenado?.corrigivelAte);
     const corrigivelAte = prazoGravado ?? calcularCorrigivelAte(Date.parse(data), agora, armazenado ? (salvadoEm ?? agora) : undefined);
 
@@ -390,11 +448,6 @@ export const enviarPartida = async (db: Firestore, uid: string, p: PartidaEnviad
     // Quem confirmou e não veio (aba Presença da turma). Sem a informação (app antigo), mantém o que estava gravado.
     if (p.faltaram !== null) dados.faltaram = p.faltaram;
 
-    const hoje = diaDeBrasilia(agora);
-    const diaGravado = typeof armazenado?.diaDoJogo === "string" && DIA_DO_JOGO.test(armazenado.diaDoJogo) ? armazenado.diaDoJogo : null;
-    const dataMs = Date.parse(data);
-    const diaPelaData = Number.isFinite(dataMs) ? diaDeBrasilia(dataMs) : diaDeBrasilia(salvadoEm ?? agora);
-    const diaDoJogo = diaGravado ?? (diaPelaData > hoje ? hoje : diaPelaData);
     if (!diaGravado) dados.diaDoJogo = diaDoJogo;
 
     const temporadaGravada = typeof armazenado?.temporada === "string" && TEMPORADA.test(armazenado.temporada) ? armazenado.temporada : null;
@@ -441,6 +494,38 @@ export const enviarPartida = async (db: Firestore, uid: string, p: PartidaEnviad
         { pendentes: Object.fromEntries(alterados.map((id) => [id, FieldValue.serverTimestamp()])), atualizadoEm: FieldValue.serverTimestamp() },
         { merge: true },
       );
+    }
+    if (financeiro?.mudou) {
+      const f = financeiro;
+      tx.set(f.recRef, {
+        data: diaDoJogo,
+        revisao: revisaoAtual + 1,
+        itens: f.recebimentos,
+        total: f.total,
+        assinatura: f.assinatura,
+        atualizadoEm: FieldValue.serverTimestamp(),
+      });
+      // Total das partidas por mês (financeiroMeses): é o que a turma vê com o caixa aberto, sem os nomes de quem pagou.
+      const mesRef = (m: string) => db.doc(`turmas/${p.turmaId}/financeiroMeses/${m}`);
+      if (f.mesAntes !== f.mes && f.totalAntes) {
+        tx.set(mesRef(f.mesAntes), { partidas: FieldValue.increment(-f.totalAntes), atualizadoEm: FieldValue.serverTimestamp() }, { merge: true });
+      }
+      const delta = f.total - (f.mesAntes === f.mes ? f.totalAntes : 0);
+      if (delta || !f.totalAntes) tx.set(mesRef(f.mes), { partidas: FieldValue.increment(delta), atualizadoEm: FieldValue.serverTimestamp() }, { merge: true });
+      const dEstaPartida = (m: Dados | null | undefined) => m?.origem === "partida" && m?.partidaId === p.partidaId;
+      // Mensalidade paga no dia: cria (ou atualiza a que esta mesma partida marcou). Já paga por outro caminho, fica como está.
+      for (const m of f.agoraMens) {
+        const atual = f.mensalidades.get(f.chave(m));
+        if (atual?.pago === true && !dEstaPartida(atual)) continue;
+        tx.set(f.mensRef(f.chave(m)), {
+          participanteId: m.participanteId, mes: m.mes, valor: m.valor, pago: true, forma: m.forma,
+          pagoEm: FieldValue.serverTimestamp(), origem: "partida", partidaId: p.partidaId, marcadoPor: uid,
+        });
+      }
+      // Saiu da lista num reenvio: desfaz só a que esta partida marcou.
+      for (const k of f.saem) {
+        if (dEstaPartida(f.mensalidades.get(k))) tx.update(f.mensRef(k), { pago: false, forma: null, pagoEm: null });
+      }
     }
     tx.update(turmaRef, { ultimaAtividade: FieldValue.serverTimestamp() });
     return { ok: true, atualizacao: Boolean(armazenado), alterado: true, participantesAlterados: alterados, corrigivelAte, revisao: revisaoAtual + 1 };

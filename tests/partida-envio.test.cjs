@@ -22,7 +22,11 @@ const clonar = v => (Array.isArray(v) ? v.map(clonar) : v && typeof v === "objec
 const validation = { isSafeUid: v => typeof v === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(v) };
 const estatisticas = load('estatisticas.ts', { './validation': validation });
 const firestore = { FieldValue: { serverTimestamp: () => SERVER, increment: inc }, Timestamp: { fromMillis: ms => ts_(ms) } };
-const mod = load('partidaEnvio.ts', { 'firebase-admin/firestore': firestore, './estatisticas': estatisticas, './validation': validation });
+const financeiroRecebimentos = load('financeiroRecebimentos.ts', { './validation': validation });
+// Interruptores do painel (novidades): ligados por padrão nos testes; cada teste pode desligar.
+const NOVIDADES = { financeiro: true, 'financeiro-partida': true };
+const novidadesServidor = { novidadeLigadaNoServidor: async (_db, ...ids) => ids.every((id) => NOVIDADES[id] === true) };
+const mod = load('partidaEnvio.ts', { 'firebase-admin/firestore': firestore, './estatisticas': estatisticas, './validation': validation, './financeiroRecebimentos': financeiroRecebimentos, './novidadesServidor': novidadesServidor });
 
 /** Firestore em memória com transação (tx.get/set/update), incrementos e campos com ponto. */
 function fakeDb(initial) {
@@ -268,5 +272,190 @@ test('faltas: app antigo (sem o campo) mantém as gravadas; lista malformada é 
   for (const faltaram of ['bia', [7], ['a/b'], Array.from({ length: 101 }, (_, i) => 'u' + i)]) {
     const p = mod.parsePartidaEnviada(corpo(ANA1, { faltaram }));
     assert.equal(p.ok, false, JSON.stringify(faltaram).slice(0, 40));
+  }
+});
+
+// ─── Financeiro da turma: recebimentos da partida ───────────────────────────
+const REC = `${T}/recebimentosPartida/p1`;
+const MENS = (id) => `${T}/mensalidades/${id}`;
+const DIARIA_ANA = { participanteId: 'ana', nome: 'Ana', tipo: 'diaria', mes: null, valor: 2000, forma: 'pix' };
+const CONVIDADO = { participanteId: null, nome: 'Zé', tipo: 'convidado', mes: null, valor: 2500, forma: 'dinheiro' };
+const MENSAL_BIA = { participanteId: 'bia', nome: 'Bia', tipo: 'mensalidade', mes: '2026-11', valor: 9000, forma: 'pix' };
+const comRec = (recebimentos, extra = {}) => ({ ...corpo(ANA1), recebimentos, ...extra });
+const CONFIG_FIN = { ativo: true, mensalidade: 9000, vencimentoDia: 10, diaria: 2000, convidado: 2500, chavePix: "", recebedor: "", saldoInicial: 0, caixaAberto: false };
+const baseFin = (extra = {}) => base({ ...extra, docs: { [`${T}/financeiro/config`]: CONFIG_FIN, [`${T}/financeiroMembros/bia`]: { tipo: "mensalista" }, ...extra.docs } });
+
+test('financeiro: envio sem recebimentos não grava financeiro e mantém a assinatura antiga', async () => {
+  const { db, docs, escritas } = fakeDb(baseFin());
+  await enviar(db, 'org', corpo(ANA1));
+  assert.equal(parse(corpo(ANA1)).recebimentos, null);
+  assert.equal(escritas.some(([, k]) => k.includes('recebimentosPartida') || k.includes('mensalidades')), false);
+  assert.equal('assinaturaRecebimentos' in docs.get(`${T}/partidas/p1`), false);
+  // A assinatura da partida continua a mesma função de antes (sem nada do financeiro).
+  const p = parse(corpo(ANA1));
+  assert.equal(mod.assinatura({ nome: 'Quinta', jogadoresPorTime: p.jogadoresPorTime, metodoSorteio: p.metodoSorteio, gerado: p.gerado, jogadores: p.jogadores }),
+    JSON.stringify(['Quinta', 0, '', false, [['ana', 'ana', 'Ana', false, 1, 0, 3, 0, 1, 0, 0, 0, 0]]]));
+});
+
+test('financeiro: primeiro envio com recebimentos grava o documento com o total certo', async () => {
+  const { db, docs } = fakeDb(baseFin());
+  const r = await enviar(db, 'org', comRec([DIARIA_ANA, CONVIDADO]));
+  assert.equal(r.ok, true);
+  const rec = docs.get(REC);
+  assert.equal(rec.total, 4500);
+  assert.equal(rec.itens.length, 2);
+  assert.equal(rec.data, '2026-11-05');
+  assert.equal(rec.revisao, 1);
+});
+
+test('financeiro: reenvio idêntico com recebimentos não escreve nada', async () => {
+  const { db, escritas } = fakeDb(baseFin());
+  await enviar(db, 'org', comRec([DIARIA_ANA, CONVIDADO]));
+  const n = escritas.length;
+  const r = await enviar(db, 'org', comRec([CONVIDADO, DIARIA_ANA]));
+  assert.equal(r.alterado, false);
+  assert.equal(escritas.length, n);
+});
+
+test('financeiro: reenvio sem o convidado substitui itens e total, sem mexer nas estatísticas', async () => {
+  const { db, docs } = fakeDb(baseFin());
+  await enviar(db, 'org', comRec([DIARIA_ANA, CONVIDADO]));
+  const gols = docs.get(`${T}/participantes/ana`).gols;
+  const r = await enviar(db, 'org', comRec([DIARIA_ANA], { revisaoEsperada: 1 }));
+  assert.equal(r.alterado, true);
+  assert.equal(docs.get(REC).total, 2000);
+  assert.equal(docs.get(REC).itens.length, 1);
+  assert.equal(docs.get(`${T}/participantes/ana`).gols, gols);
+});
+
+test('financeiro: mensalidade paga no dia cria o documento com origem partida', async () => {
+  const { db, docs } = fakeDb(baseFin());
+  await enviar(db, 'org', comRec([MENSAL_BIA]));
+  const m = docs.get(MENS('2026-11_bia'));
+  assert.equal(m.pago, true);
+  assert.equal(m.origem, 'partida');
+  assert.equal(m.partidaId, 'p1');
+  assert.equal(m.forma, 'pix');
+  assert.equal(m.valor, 9000);
+  assert.equal(m.participanteId, 'bia');
+  assert.equal(m.mes, '2026-11');
+});
+
+test('financeiro: mensalidade já paga à mão não é sobrescrita', async () => {
+  const manual = { participanteId: 'bia', mes: '2026-11', valor: 9000, pago: true, forma: 'dinheiro', pagoEm: ts_(AGORA - 10 * HORA), origem: 'manual', partidaId: null, marcadoPor: 'org' };
+  const { db, docs } = fakeDb(baseFin({ docs: { [MENS('2026-11_bia')]: manual } }));
+  await enviar(db, 'org', comRec([MENSAL_BIA]));
+  const m = docs.get(MENS('2026-11_bia'));
+  assert.equal(m.origem, 'manual');
+  assert.equal(m.forma, 'dinheiro');
+  assert.equal(m.pagoEm.toMillis(), AGORA - 10 * HORA);
+});
+
+test('financeiro: reenvio que tira a mensalidade desfaz só a de origem partida e mesmo partidaId', async () => {
+  const { db, docs } = fakeDb(baseFin());
+  await enviar(db, 'org', comRec([MENSAL_BIA]));
+  await enviar(db, 'org', comRec([], { revisaoEsperada: 1 }));
+  const m = docs.get(MENS('2026-11_bia'));
+  assert.equal(m.pago, false);
+  assert.equal(m.forma, null);
+  assert.equal(m.pagoEm, null);
+
+  // Mensalidade marcada à mão depois (origem manual) não é desfeita por um reenvio.
+  const outra = fakeDb(baseFin());
+  await enviar(outra.db, 'org', comRec([MENSAL_BIA]));
+  outra.docs.set(MENS('2026-11_bia'), { ...outra.docs.get(MENS('2026-11_bia')), origem: 'manual', partidaId: null });
+  await enviar(outra.db, 'org', comRec([], { revisaoEsperada: 1 }));
+  assert.equal(outra.docs.get(MENS('2026-11_bia')).pago, true);
+});
+
+test('financeiro: mensalista que virou avulso depois (sem item de mensalidade) não mexe nas mensalidades', async () => {
+  const { db, escritas } = fakeDb(baseFin());
+  await enviar(db, 'org', comRec([DIARIA_ANA]));
+  assert.equal(escritas.some(([, k]) => k.includes('/mensalidades/')), false);
+});
+
+test('financeiro: mensalidade de quem não é da turma é ignorada', async () => {
+  const { db, docs } = fakeDb(baseFin());
+  await enviar(db, 'org', comRec([{ ...MENSAL_BIA, participanteId: 'fantasma', nome: 'X' }]));
+  assert.equal(docs.has(MENS('2026-11_fantasma')), false);
+});
+
+test('financeiro: recebimentos inválidos são recusados com 400', () => {
+  const r = mod.parsePartidaEnviada(comRec(Array.from({ length: 61 }, () => DIARIA_ANA)));
+  assert.equal(r.ok, false);
+  assert.equal(r.status, 400);
+  assert.equal(r.code, 'partida_invalida');
+});
+
+const MES_FIN = `${T}/financeiroMeses/2026-11`;
+
+test('financeiro: turma sem financeiro (ou desligado) ignora os recebimentos', async () => {
+  for (const docs of [{}, { [`${T}/financeiro/config`]: { ...CONFIG_FIN, ativo: false } }]) {
+    const { db, docs: d } = fakeDb(base({ docs }));
+    const r = await enviar(db, 'org', comRec([DIARIA_ANA]));
+    assert.equal(r.ok, true);
+    assert.equal(d.has(REC), false);
+  }
+});
+
+test('financeiro: organizador temporário envia a partida, mas os recebimentos são ignorados', async () => {
+  const { db, docs } = fakeDb(baseFin({ turma: { organizadorTemporario: { uid: 'temp', nome: 'Temp', desde: ts_(AGORA - HORA) } } }));
+  const r = await enviar(db, 'temp', comRec([DIARIA_ANA, MENSAL_BIA]));
+  assert.equal(r.ok, true);
+  assert.equal(docs.has(REC), false);
+  assert.equal(docs.has(MENS('2026-11_bia')), false);
+});
+
+test('financeiro: valores e mês vêm da turma e da partida, não do app', async () => {
+  const { db, docs } = fakeDb(baseFin());
+  await enviar(db, 'org', comRec([{ ...DIARIA_ANA, valor: 99999 }, { ...MENSAL_BIA, mes: '2020-01', valor: 1 }]));
+  assert.deepEqual(JSON.parse(JSON.stringify(docs.get(REC).itens.map((x) => [x.tipo, x.valor, x.mes]))), [['diaria', 2000, null], ['mensalidade', 9000, '2026-11']]);
+  assert.equal(docs.get(REC).total, 11000);
+  assert.equal(docs.get(MENS('2026-11_bia')).valor, 9000);
+  assert.equal(docs.has(MENS('2020-01_bia')), false);
+});
+
+test('financeiro: mensalidade de quem não é mensalista vira diária e não marca mensalidade', async () => {
+  const { db, docs } = fakeDb(baseFin());
+  await enviar(db, 'org', comRec([{ ...MENSAL_BIA, participanteId: 'ana', nome: 'Ana' }]));
+  assert.equal(docs.get(REC).itens[0].tipo, 'diaria');
+  assert.equal(docs.has(MENS('2026-11_ana')), false);
+});
+
+test('financeiro: total das partidas do mês (o que a turma vê com o caixa aberto) acompanha os reenvios', async () => {
+  const { db, docs } = fakeDb(baseFin());
+  await enviar(db, 'org', comRec([DIARIA_ANA, CONVIDADO]));
+  assert.equal(docs.get(MES_FIN).partidas, 4500);
+  await enviar(db, 'org', comRec([DIARIA_ANA], { revisaoEsperada: 1 }));
+  assert.equal(docs.get(MES_FIN).partidas, 2000);
+  assert.equal('itens' in docs.get(MES_FIN), false);
+});
+
+test('financeiro: interruptor "financeiro" ou "financeiro-partida" desligado no painel ignora os recebimentos (a partida vai normal)', async () => {
+  for (const id of ['financeiro', 'financeiro-partida']) {
+    NOVIDADES[id] = false;
+    try {
+      const { db, docs } = fakeDb(baseFin());
+      const r = await enviar(db, 'org', comRec([DIARIA_ANA, MENSAL_BIA]));
+      assert.equal(r.ok, true);
+      assert.equal(docs.has(REC), false, id);
+      assert.equal(docs.has(MENS('2026-11_bia')), false, id);
+      assert.equal(docs.has(`${T}/partidas/p1`), true);
+    } finally {
+      NOVIDADES[id] = true;
+    }
+  }
+});
+
+test('financeiro: partida sem recebimentos nem consulta os interruptores', async () => {
+  let consultou = false;
+  const antes = novidadesServidor.novidadeLigadaNoServidor;
+  novidadesServidor.novidadeLigadaNoServidor = async () => { consultou = true; return true; };
+  try {
+    const { db } = fakeDb(base());
+    await enviar(db, 'org', corpo(ANA1));
+    assert.equal(consultou, false);
+  } finally {
+    novidadesServidor.novidadeLigadaNoServidor = antes;
   }
 });

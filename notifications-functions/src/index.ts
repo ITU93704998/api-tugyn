@@ -14,12 +14,15 @@ import { registrarRotina } from "../../api/_lib/sistema";
 import { mexeNosTrofeus, sincronizarTrofeusCampeonato } from "../../api/_lib/trofeusSync";
 import { cancelarJogosAbandonados as cancelarAbandonados } from "../../api/_lib/campeonatoAbandonado";
 import { avisosAgendadosCT } from "../../api/_lib/campeonatosTimesServico";
+import { lembretesFinanceiro } from "../../api/_lib/financeiroLembretes";
 
 if (!getApps().length) initializeApp();
 const db = getFirestore();
 // Configure the SAME Expo project secret as the Vercel API; never place it in client configuration.
 const expoAccessToken = defineSecret("EXPO_ACCESS_TOKEN");
 const liveApnsKey = defineSecret("LIVE_ACTIVITY_APNS_KEY");
+/** Conferência do Tugyn Apoiador no RevenueCat (lembretes do financeiro): a mesma chave secreta usada na API. */
+const revenueCatKey = defineSecret("REVENUECAT_SECRET_KEY");
 const region = process.env.TUGYN_PUSH_REGION || "southamerica-east1";
 const triggerOptions = { region, retry: true, timeoutSeconds: 60, memory: "256MiB" as const, maxInstances: 3, concurrency: 10 };
 const safe = isSafeUid;
@@ -173,6 +176,16 @@ export const avisosCampeonatosTimes = onSchedule({
 }, async () => {
   const r = await avisosAgendadosCT(db);
   if (r.prazos || r.lembretes || r.truncado) console.log(JSON.stringify({ evt: "avisos_campeonatos_times", ...r }));
+});
+
+// Financeiro da turma: lembrete da mensalidade (2 dias antes, no dia e 3 dias depois do vencimento), só nas turmas com
+// "Lembretes automáticos" ligado e com a novidade "financeiro" ligada no painel. A assinatura do organizador é conferida no
+// RevenueCat antes de cada envio (o campo da turma é gravado pelo app). Sem nenhuma turma assim, custa 1 consulta vazia.
+export const lembretesFinanceiroTurmas = onSchedule({
+  region, schedule: "every day 10:00", timeZone: "America/Sao_Paulo", timeoutSeconds: 540, memory: "256MiB", maxInstances: 1, retryCount: 0, secrets: [expoAccessToken, revenueCatKey],
+}, async () => {
+  const r = await lembretesFinanceiro(db);
+  if (r.turmas) console.log(JSON.stringify({ evt: "financeiro_lembretes", ...r }));
 });
 
 /** Resultados/correções são gravados pela API junto com a revisão da raiz. */

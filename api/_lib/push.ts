@@ -178,7 +178,9 @@ export interface PushDraft {
       /** Notificação do painel para muitos usuários (Tugyn APP › Notificações): o toque só abre o app. */
       | "aviso_geral"
       /** Resposta do suporte num relato (Meus relatos): o toque abre a conversa. */
-      | "relato_resposta";
+      | "relato_resposta"
+      /** Financeiro da turma: lembrete da mensalidade (2 dias antes, no dia e 3 dias depois). O toque abre "Meus pagamentos". */
+      | "financeiro_lembrete";
     /** Vazio nos avisos de desafio e de time. */
     turmaId: string;
     /** Só nos avisos de time: o toque abre o time (ou a convocação). */

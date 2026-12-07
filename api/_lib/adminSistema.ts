@@ -32,6 +32,8 @@ import {
   ID_NOVIDADE_RE,
   NOVIDADES_MAX,
   NOVIDADE_TITULO_MAX,
+  NOVIDADE_DESCRICAO_MAX,
+  dataDeNovidadeValida,
   versaoValida,
 } from "./sistema";
 import { compareVersions, resolvePolicy } from "./version";
@@ -352,8 +354,12 @@ export const parseNovidadesEnviadas = (valor: unknown): Parse<NovidadeAntecipada
     if (!titulo) return { ok: false, error: `Dê um nome para a novidade "${id}".` };
     if (titulo.length > NOVIDADE_TITULO_MAX) return { ok: false, error: `Nome de "${id}": no máximo ${NOVIDADE_TITULO_MAX} caracteres.` };
     if (!(ESTADOS_NOVIDADE as readonly unknown[]).includes(item.estado)) return { ok: false, error: `Situação inválida em "${id}".` };
+    const criadaEm = item.criadaEm === undefined || item.criadaEm === null || item.criadaEm === "" ? null : item.criadaEm;
+    if (criadaEm !== null && !dataDeNovidadeValida(criadaEm)) return { ok: false, error: `Data de criação inválida em "${id}".` };
+    const descricao = typeof item.descricao === "string" ? item.descricao.replace(/\s+/g, " ").trim() : "";
+    if (descricao.length > NOVIDADE_DESCRICAO_MAX) return { ok: false, error: `Descrição de "${id}": no máximo ${NOVIDADE_DESCRICAO_MAX} caracteres.` };
     vistos.add(id);
-    saida.push({ id, titulo, estado: item.estado as NovidadeAntecipada["estado"] });
+    saida.push({ id, titulo, estado: item.estado as NovidadeAntecipada["estado"], criadaEm, descricao: descricao || null });
   }
   return { ok: true, value: saida };
 };

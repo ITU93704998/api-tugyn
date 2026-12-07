@@ -84,9 +84,20 @@ export interface NovidadeAntecipada {
   /** Nome mostrado na tela do Apoiador. */
   titulo: string;
   estado: EstadoNovidade;
+  /** Painel (Recursos do app): dia em que o interruptor foi criado, "AAAA-MM-DD". Não vai para o app. */
+  criadaEm?: string | null;
+  /** Painel: o que o interruptor liga e desliga (anotação interna). Não vai para o app. */
+  descricao?: string | null;
 }
 export const NOVIDADES_MAX = 30;
 export const NOVIDADE_TITULO_MAX = 60;
+export const NOVIDADE_DESCRICAO_MAX = 160;
+/** Data de criação da novidade: dia de calendário válido, "AAAA-MM-DD". */
+export const dataDeNovidadeValida = (v: unknown): v is string => {
+  if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const d = new Date(`${v}T12:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
+};
 export const ID_NOVIDADE_RE = /^[a-z0-9][a-z0-9-]{1,39}$/;
 
 export interface ConfigApoiador {
@@ -163,7 +174,7 @@ export const normalizarNovidades = (bruto: unknown): NovidadeAntecipada[] => {
     if (!titulo) continue;
     const estado = (ESTADOS_NOVIDADE as readonly unknown[]).includes(item.estado) ? (item.estado as EstadoNovidade) : "desligada";
     vistos.add(item.id);
-    saida.push({ id: item.id, titulo, estado });
+    saida.push({ id: item.id, titulo, estado, criadaEm: dataDeNovidadeValida(item.criadaEm) ? item.criadaEm : null, descricao: textoOuNull(item.descricao, NOVIDADE_DESCRICAO_MAX) });
     if (saida.length >= NOVIDADES_MAX) break;
   }
   return saida;
@@ -275,7 +286,7 @@ export const aplicarConfigRemota = (
     message: cfg.mensagemAtualizacao ?? base.message,
     aviso: cfg.aviso,
     funcoes: { ...cfg.funcoes },
-    apoiador: { ...cfg.apoiador, convites: { ...cfg.apoiador.convites }, novidades: cfg.apoiador.novidades.map((n) => ({ ...n })) },
+    apoiador: { ...cfg.apoiador, convites: { ...cfg.apoiador.convites }, novidades: cfg.apoiador.novidades.map((n) => ({ id: n.id, titulo: n.titulo, estado: n.estado })) },
   };
 };
 

@@ -203,3 +203,24 @@ test('configuração administrativa leve não conta filas, rotinas ou distribui�
  const db={doc:p=>{assert.equal(p,'sistema/config');return{get:async()=>{leituras.push(p);return{exists:true,data:()=>S.CONFIG_PADRAO};},collection:n=>{assert.equal(n,'historico');return historico;}};},collection:()=>{throw Error('Não deve consultar coleções operacionais');}};
  const r=await A.lerConfiguracaoAdmin(db,false,false);assert.deepEqual(leituras.sort(),['historico','sistema/config']);assert.deepEqual(r.rotinas,[]);assert.deepEqual(r.filas,[]);assert.equal(r.versoes,null);assert.ok(r.config.funcoes);assert.ok(r.vercel.versoes);
 });
+
+test('recursos do app: novidade guarda data de criação e descrição; o app recebe só id, nome e situação', () => {
+  const lida = S.normalizarConfig({ apoiador: { novidades: [
+    { id: 'partida-ao-vivo', titulo: 'Partida ao vivo', estado: 'desligada', criadaEm: '2026-12-07', descricao: ' Ao vivo  da partida para a turma ' },
+    { id: 'antiga', titulo: 'Antiga', estado: 'todos' },
+    { id: 'data-ruim', titulo: 'Data ruim', estado: 'todos', criadaEm: '07/12/2026', descricao: 5 },
+  ] } }).apoiador.novidades;
+  assert.deepEqual(JSON.parse(JSON.stringify(lida)), [
+    { id: 'partida-ao-vivo', titulo: 'Partida ao vivo', estado: 'desligada', criadaEm: '2026-12-07', descricao: 'Ao vivo da partida para a turma' },
+    { id: 'antiga', titulo: 'Antiga', estado: 'todos', criadaEm: null, descricao: null },
+    { id: 'data-ruim', titulo: 'Data ruim', estado: 'todos', criadaEm: null, descricao: null },
+  ]);
+  const pub = S.aplicarConfigRemota({ minVersion: null, latestVersion: null, storeUrl: null, message: null }, S.normalizarConfig({ apoiador: { novidades: [{ id: 'aa', titulo: 'A', estado: 'todos', criadaEm: '2026-12-07', descricao: 'interna' }] } }), null);
+  assert.deepEqual(JSON.parse(JSON.stringify(pub.apoiador.novidades)), [{ id: 'aa', titulo: 'A', estado: 'todos' }]);
+
+  const enviada = A.parseNovidadesEnviadas([{ id: 'aa', titulo: 'A', estado: 'todos', criadaEm: '2026-12-07', descricao: 'Liga a tela X' }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(enviada.value)), [{ id: 'aa', titulo: 'A', estado: 'todos', criadaEm: '2026-12-07', descricao: 'Liga a tela X' }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(A.parseNovidadesEnviadas([{ id: 'aa', titulo: 'A', estado: 'todos' }]).value)), [{ id: 'aa', titulo: 'A', estado: 'todos', criadaEm: null, descricao: null }]);
+  assert.match(A.parseNovidadesEnviadas([{ id: 'aa', titulo: 'A', estado: 'todos', criadaEm: '2026-13-40' }]).error, /data/i);
+  assert.match(A.parseNovidadesEnviadas([{ id: 'aa', titulo: 'A', estado: 'todos', descricao: 'x'.repeat(161) }]).error, /160/);
+});
