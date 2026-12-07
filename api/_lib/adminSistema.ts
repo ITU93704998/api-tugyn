@@ -33,6 +33,10 @@ import {
   NOVIDADES_MAX,
   NOVIDADE_TITULO_MAX,
   NOVIDADE_DESCRICAO_MAX,
+  NOVIDADE_IMAGENS_MAX,
+  NOVIDADE_LEGENDA_MAX,
+  type ImagemNovidade,
+  urlDeImagemDeNovidade,
   dataDeNovidadeValida,
   versaoValida,
 } from "./sistema";
@@ -358,8 +362,19 @@ export const parseNovidadesEnviadas = (valor: unknown): Parse<NovidadeAntecipada
     if (criadaEm !== null && !dataDeNovidadeValida(criadaEm)) return { ok: false, error: `Data de criação inválida em "${id}".` };
     const descricao = typeof item.descricao === "string" ? item.descricao.replace(/\s+/g, " ").trim() : "";
     if (descricao.length > NOVIDADE_DESCRICAO_MAX) return { ok: false, error: `Descrição de "${id}": no máximo ${NOVIDADE_DESCRICAO_MAX} caracteres.` };
+    const brutas = item.imagens === undefined || item.imagens === null ? [] : item.imagens;
+    if (!Array.isArray(brutas)) return { ok: false, error: `Imagens de "${id}" inválidas.` };
+    if (brutas.length > NOVIDADE_IMAGENS_MAX) return { ok: false, error: `"${id}": no máximo ${NOVIDADE_IMAGENS_MAX} imagens.` };
+    const imagens: ImagemNovidade[] = [];
+    for (const img of brutas) {
+      const url = isRecord(img) ? urlDeImagemDeNovidade(img.url) : null;
+      if (!url || !isRecord(img)) return { ok: false, error: `"${id}": envie as imagens pelo painel (só imagens do Cloudinary).` };
+      const legenda = typeof img.legenda === "string" ? img.legenda.replace(/\s+/g, " ").trim() : "";
+      if (legenda.length > NOVIDADE_LEGENDA_MAX) return { ok: false, error: `Legenda de "${id}": no máximo ${NOVIDADE_LEGENDA_MAX} caracteres.` };
+      imagens.push({ url, legenda });
+    }
     vistos.add(id);
-    saida.push({ id, titulo, estado: item.estado as NovidadeAntecipada["estado"], criadaEm, descricao: descricao || null });
+    saida.push({ id, titulo, estado: item.estado as NovidadeAntecipada["estado"], criadaEm, descricao: descricao || null, imagens });
   }
   return { ok: true, value: saida };
 };

@@ -17,7 +17,7 @@ function carregar(arquivo, deps) {
 const BUCKETS = ['usuarios', 'times', 'arenas', 'anuncios', 'turmas'];
 const validacao = carregar('api/_lib/validation.ts', { './config': { BUCKETS } });
 
-function rota({ admin = true, uid = 'admin-novo', campanhas = [], falharLeitura = false, publicados = null } = {}) {
+function rota({ admin = true, uid = 'admin-novo', campanhas = [], falharLeitura = false, publicados = null, config = null } = {}) {
   const apagadas = [];
   const mod = carregar('api/delete.ts', {
     cloudinary: { v2: { uploader: { destroy: async (id) => { apagadas.push(id); return { result: 'ok' }; } } } },
@@ -28,6 +28,7 @@ function rota({ admin = true, uid = 'admin-novo', campanhas = [], falharLeitura 
           return { select: () => ({ get: async () => { if (falharLeitura) throw Error('x'); return { docs: campanhas.map((imageUrl) => ({ get: () => imageUrl })) }; } }) };
         },
         doc: (caminho) => {
+          if (caminho === 'sistema/config') return { get: async () => ({ exists: config !== null, data: () => config }) };
           assert.equal(caminho, 'adsConfig/atual');
           return { get: async () => ({ exists: publicados !== null, data: () => publicados }) };
         },
@@ -39,6 +40,7 @@ function rota({ admin = true, uid = 'admin-novo', campanhas = [], falharLeitura 
     './_lib/config': { getAccount: () => ({ cloud_name: 'tugyn' }), isAdminOnlyBucket: (b) => b === 'anuncios' },
     './_lib/publicacaoAnuncios': { COLECAO_CAMPANHAS: 'adCampaigns', DOC_ANUNCIOS_PUBLICADOS: 'adsConfig/atual' },
     './_lib/rateLimit': { dentroDoLimite: async () => true },
+    './_lib/sistema': { DOC_CONFIG: 'sistema/config' },
     './_lib/validation': validacao,
   });
   async function pedir(body) {
@@ -111,4 +113,17 @@ test('campanha excluída sem republicar: imagem ainda nos anúncios publicados n
   assert.deepEqual(r.apagadas, []);
   const livre = rota({ publicados: { version: 1, ads: [{ imageUrl: 'https://res.cloudinary.com/tugyn/image/upload/v9/anuncios/x/banners/outro.webp' }] } });
   assert.equal((await livre.pedir({ bucket: 'anuncios', public_id: BANNER })).statusCode, 200);
+});
+
+test('tela do carrossel de uma novidade salva no painel: 409 e nada é apagado; tirada da configuração, apaga', async () => {
+  const TELA = 'anuncios/adm/novidades/tela1';
+  const URL_TELA = `https://res.cloudinary.com/tugyn/image/upload/v1/${TELA}.jpg`;
+  const presa = rota({ config: { apoiador: { novidades: [{ id: 'financeiro', titulo: 'F', estado: 'apoiadores', imagens: [{ url: URL_TELA, legenda: '' }] }] } } });
+  const res = await presa.pedir({ bucket: 'anuncios', public_id: TELA });
+  assert.equal(res.statusCode, 409);
+  assert.equal(res.body.code, 'em_novidade');
+  assert.deepEqual(presa.apagadas, []);
+  const livre = rota({ config: { apoiador: { novidades: [{ id: 'financeiro', titulo: 'F', estado: 'apoiadores', imagens: [] }] } } });
+  assert.equal((await livre.pedir({ bucket: 'anuncios', public_id: TELA })).statusCode, 200);
+  assert.deepEqual(livre.apagadas, [TELA]);
 });

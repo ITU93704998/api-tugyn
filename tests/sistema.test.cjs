@@ -204,23 +204,40 @@ test('configuração administrativa leve não conta filas, rotinas ou distribui�
  const r=await A.lerConfiguracaoAdmin(db,false,false);assert.deepEqual(leituras.sort(),['historico','sistema/config']);assert.deepEqual(r.rotinas,[]);assert.deepEqual(r.filas,[]);assert.equal(r.versoes,null);assert.ok(r.config.funcoes);assert.ok(r.vercel.versoes);
 });
 
-test('recursos do app: novidade guarda data de criação e descrição; o app recebe só id, nome e situação', () => {
+test('recursos do app: novidade guarda data de criação e descrição; o app recebe id, nome, situação e descrição (nunca a data)', () => {
   const lida = S.normalizarConfig({ apoiador: { novidades: [
     { id: 'partida-ao-vivo', titulo: 'Partida ao vivo', estado: 'desligada', criadaEm: '2026-12-07', descricao: ' Ao vivo  da partida para a turma ' },
     { id: 'antiga', titulo: 'Antiga', estado: 'todos' },
     { id: 'data-ruim', titulo: 'Data ruim', estado: 'todos', criadaEm: '07/12/2026', descricao: 5 },
   ] } }).apoiador.novidades;
   assert.deepEqual(JSON.parse(JSON.stringify(lida)), [
-    { id: 'partida-ao-vivo', titulo: 'Partida ao vivo', estado: 'desligada', criadaEm: '2026-12-07', descricao: 'Ao vivo da partida para a turma' },
-    { id: 'antiga', titulo: 'Antiga', estado: 'todos', criadaEm: null, descricao: null },
-    { id: 'data-ruim', titulo: 'Data ruim', estado: 'todos', criadaEm: null, descricao: null },
+    { id: 'partida-ao-vivo', titulo: 'Partida ao vivo', estado: 'desligada', criadaEm: '2026-12-07', descricao: 'Ao vivo da partida para a turma', imagens: [] },
+    { id: 'antiga', titulo: 'Antiga', estado: 'todos', criadaEm: null, descricao: null, imagens: [] },
+    { id: 'data-ruim', titulo: 'Data ruim', estado: 'todos', criadaEm: null, descricao: null, imagens: [] },
   ]);
-  const pub = S.aplicarConfigRemota({ minVersion: null, latestVersion: null, storeUrl: null, message: null }, S.normalizarConfig({ apoiador: { novidades: [{ id: 'aa', titulo: 'A', estado: 'todos', criadaEm: '2026-12-07', descricao: 'interna' }] } }), null);
-  assert.deepEqual(JSON.parse(JSON.stringify(pub.apoiador.novidades)), [{ id: 'aa', titulo: 'A', estado: 'todos' }]);
+  const pub = S.aplicarConfigRemota({ minVersion: null, latestVersion: null, storeUrl: null, message: null }, S.normalizarConfig({ apoiador: { novidades: [{ id: 'aa', titulo: 'A', estado: 'todos', criadaEm: '2026-12-07', descricao: 'Mensalidades e caixa.' }, { id: 'bb', titulo: 'B', estado: 'apoiadores' }] } }), null);
+  // A descrição vai para o app (tela do Apoiador e modal "Exclusivo Apoiador"); a data de criação continua só no painel.
+  assert.deepEqual(JSON.parse(JSON.stringify(pub.apoiador.novidades)), [{ id: 'aa', titulo: 'A', estado: 'todos', descricao: 'Mensalidades e caixa.' }, { id: 'bb', titulo: 'B', estado: 'apoiadores' }]);
 
   const enviada = A.parseNovidadesEnviadas([{ id: 'aa', titulo: 'A', estado: 'todos', criadaEm: '2026-12-07', descricao: 'Liga a tela X' }]);
-  assert.deepEqual(JSON.parse(JSON.stringify(enviada.value)), [{ id: 'aa', titulo: 'A', estado: 'todos', criadaEm: '2026-12-07', descricao: 'Liga a tela X' }]);
-  assert.deepEqual(JSON.parse(JSON.stringify(A.parseNovidadesEnviadas([{ id: 'aa', titulo: 'A', estado: 'todos' }]).value)), [{ id: 'aa', titulo: 'A', estado: 'todos', criadaEm: null, descricao: null }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(enviada.value)), [{ id: 'aa', titulo: 'A', estado: 'todos', criadaEm: '2026-12-07', descricao: 'Liga a tela X', imagens: [] }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(A.parseNovidadesEnviadas([{ id: 'aa', titulo: 'A', estado: 'todos' }]).value)), [{ id: 'aa', titulo: 'A', estado: 'todos', criadaEm: null, descricao: null, imagens: [] }]);
   assert.match(A.parseNovidadesEnviadas([{ id: 'aa', titulo: 'A', estado: 'todos', criadaEm: '2026-13-40' }]).error, /data/i);
   assert.match(A.parseNovidadesEnviadas([{ id: 'aa', titulo: 'A', estado: 'todos', descricao: 'x'.repeat(161) }]).error, /160/);
+});
+
+const IMG = 'https://res.cloudinary.com/tugyn/image/upload/v1/anuncios/adm/novidades/tela1.jpg';
+test('novidades: imagens do carrossel (até 5, só do Cloudinary, legenda curta) vão para o app', () => {
+  const ok = A.parseNovidadesEnviadas([{ id: 'financeiro', titulo: 'Financeiro', estado: 'apoiadores', imagens: [{ url: IMG, legenda: '  Quem  pagou ' }, { url: IMG, legenda: '' }] }]);
+  assert.equal(ok.ok, true);
+  assert.deepEqual(JSON.parse(JSON.stringify(ok.value[0].imagens)), [{ url: IMG, legenda: 'Quem pagou' }, { url: IMG, legenda: '' }]);
+  assert.equal(A.parseNovidadesEnviadas([{ id: 'aa', titulo: 'A', estado: 'todos', imagens: [{ url: 'https://outro.site/x.jpg', legenda: '' }] }]).ok, false, 'fora do Cloudinary');
+  assert.equal(A.parseNovidadesEnviadas([{ id: 'aa', titulo: 'A', estado: 'todos', imagens: Array.from({ length: 6 }, () => ({ url: IMG, legenda: '' })) }]).ok, false, 'mais de 5');
+  assert.equal(A.parseNovidadesEnviadas([{ id: 'aa', titulo: 'A', estado: 'todos', imagens: [{ url: IMG, legenda: 'x'.repeat(61) }] }]).ok, false, 'legenda longa');
+  assert.equal(A.parseNovidadesEnviadas([{ id: 'aa', titulo: 'A', estado: 'todos' }]).ok, true, 'sem imagens continua valendo');
+
+  const lida = S.normalizarConfig({ apoiador: { novidades: [{ id: 'aa', titulo: 'A', estado: 'apoiadores', imagens: [{ url: IMG, legenda: 'Caixa' }, { url: 'http://res.cloudinary.com/x/image/upload/a.jpg' }, 'lixo'] }] } }).apoiador.novidades;
+  assert.deepEqual(JSON.parse(JSON.stringify(lida[0].imagens)), [{ url: IMG, legenda: 'Caixa' }], 'inválidas somem na leitura');
+  const pub = S.aplicarConfigRemota({ minVersion: null, latestVersion: null, storeUrl: null, message: null }, S.normalizarConfig({ apoiador: { novidades: [{ id: 'aa', titulo: 'A', estado: 'apoiadores', imagens: [{ url: IMG, legenda: 'Caixa' }] }, { id: 'bb', titulo: 'B', estado: 'todos', imagens: [] }] } }), null);
+  assert.deepEqual(JSON.parse(JSON.stringify(pub.apoiador.novidades)), [{ id: 'aa', titulo: 'A', estado: 'apoiadores', imagens: [{ url: IMG, legenda: 'Caixa' }] }, { id: 'bb', titulo: 'B', estado: 'todos' }]);
 });

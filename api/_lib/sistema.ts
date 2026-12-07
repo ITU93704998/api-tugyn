@@ -86,9 +86,30 @@ export interface NovidadeAntecipada {
   estado: EstadoNovidade;
   /** Painel (Recursos do app): dia em que o interruptor foi criado, "AAAA-MM-DD". Não vai para o app. */
   criadaEm?: string | null;
-  /** Painel: o que o interruptor liga e desliga (anotação interna). Não vai para o app. */
+  /** Frase curta mostrada no app (tela do Apoiador e modal "Exclusivo Apoiador"). */
   descricao?: string | null;
+  /** Telas do carrossel do modal "Exclusivo Apoiador" (prints enviados pelo painel ao Cloudinary). */
+  imagens?: ImagemNovidade[];
 }
+export interface ImagemNovidade { url: string; legenda: string }
+export const NOVIDADE_IMAGENS_MAX = 5;
+export const NOVIDADE_LEGENDA_MAX = 60;
+/** Só imagens https do Cloudinary (o painel envia para lá); nada de link de outro site no app. */
+export const urlDeImagemDeNovidade = (v: unknown): string | null => {
+  if (typeof v !== "string" || v.length > 500) return null;
+  try {
+    const u = new URL(v);
+    return u.protocol === "https:" && u.hostname === "res.cloudinary.com" && !u.username && !u.password && !u.port
+      && /^\/[A-Za-z0-9_-]+\/image\/upload\//.test(u.pathname) ? u.href : null;
+  } catch { return null; }
+};
+const legendaDe = (v: unknown): string => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, NOVIDADE_LEGENDA_MAX) : "");
+/** Imagens válidas do documento (as inválidas somem; nunca quebra a política). */
+const normalizarImagens = (bruto: unknown): ImagemNovidade[] =>
+  (Array.isArray(bruto) ? bruto : []).flatMap((i) => {
+    const url = isRecord(i) ? urlDeImagemDeNovidade(i.url) : null;
+    return url && isRecord(i) ? [{ url, legenda: legendaDe(i.legenda) }] : [];
+  }).slice(0, NOVIDADE_IMAGENS_MAX);
 export const NOVIDADES_MAX = 30;
 export const NOVIDADE_TITULO_MAX = 60;
 export const NOVIDADE_DESCRICAO_MAX = 160;
@@ -174,7 +195,7 @@ export const normalizarNovidades = (bruto: unknown): NovidadeAntecipada[] => {
     if (!titulo) continue;
     const estado = (ESTADOS_NOVIDADE as readonly unknown[]).includes(item.estado) ? (item.estado as EstadoNovidade) : "desligada";
     vistos.add(item.id);
-    saida.push({ id: item.id, titulo, estado, criadaEm: dataDeNovidadeValida(item.criadaEm) ? item.criadaEm : null, descricao: textoOuNull(item.descricao, NOVIDADE_DESCRICAO_MAX) });
+    saida.push({ id: item.id, titulo, estado, criadaEm: dataDeNovidadeValida(item.criadaEm) ? item.criadaEm : null, descricao: textoOuNull(item.descricao, NOVIDADE_DESCRICAO_MAX), imagens: normalizarImagens(item.imagens) });
     if (saida.length >= NOVIDADES_MAX) break;
   }
   return saida;
@@ -286,7 +307,7 @@ export const aplicarConfigRemota = (
     message: cfg.mensagemAtualizacao ?? base.message,
     aviso: cfg.aviso,
     funcoes: { ...cfg.funcoes },
-    apoiador: { ...cfg.apoiador, convites: { ...cfg.apoiador.convites }, novidades: cfg.apoiador.novidades.map((n) => ({ id: n.id, titulo: n.titulo, estado: n.estado })) },
+    apoiador: { ...cfg.apoiador, convites: { ...cfg.apoiador.convites }, novidades: cfg.apoiador.novidades.map((n) => ({ id: n.id, titulo: n.titulo, estado: n.estado, ...(n.descricao ? { descricao: n.descricao } : {}), ...(n.imagens?.length ? { imagens: n.imagens.map((i) => ({ ...i })) } : {}) })) },
   };
 };
 
