@@ -50,6 +50,17 @@ const agregado = (pernas: JogoCampeonato[]): Map<string, number> | null => {
   return soma.size === 2 ? soma : null;
 };
 
+export const MSG_IDA_PRIMEIRO = "Jogue o jogo de ida antes do de volta.";
+
+/**
+ * Jogo de volta com a ida ainda sem placar? Jogar a volta antes deixaria o confronto sem pedir os pênaltis quando a ida
+ * empatasse o agregado (os pênaltis são do último jogo, que já teria terminado), e a chave travaria sem vencedor.
+ */
+export const idaPendente = (jogos: Jogos, jogoId: string): boolean => {
+  const j = jogos[jogoId];
+  return Boolean(j && j.perna === 2 && pernasDe(jogos, j.confronto).some((x) => x.perna === 1 && !temResultado(x)));
+};
+
 /** Quem passou no confronto eliminatório: mais gols no agregado; empatado, quem ganhou nos pênaltis do último jogo. */
 export const vencedorDoConfronto = (jogos: Jogos, confronto: string): string | null => {
   const pernas = pernasDe(jogos, confronto);
@@ -219,6 +230,7 @@ export const validarResultado = (c: Pick<Campeonato, "times" | "jogos">, jogoId:
   const jogo = c.jogos[jogoId];
   if (!jogo) return "Este jogo não existe mais.";
   if (!jogo.casa || !jogo.fora) return "Os times deste jogo ainda não foram definidos.";
+  if (idaPendente(c.jogos, jogoId)) return MSG_IDA_PRIMEIRO;
   if (!golsValidos(r.golsCasa) || !golsValidos(r.golsFora)) return `O placar vai de 0 a ${MAX_GOLS}.`;
   if (precisaPenaltis(c.jogos, jogoId, r.golsCasa, r.golsFora)) {
     if (!r.penaltis || !golsValidos(r.penaltis[0]) || !golsValidos(r.penaltis[1])) return "O confronto empatou: informe os pênaltis.";

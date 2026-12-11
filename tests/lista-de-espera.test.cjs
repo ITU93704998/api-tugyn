@@ -28,8 +28,13 @@ test('planejar: completa várias vagas, respeitando quem foi colocado em 1º', (
   assert.deepEqual(L.planejarPromocao(j, AGORA), ['z', 'a', 'b']);
 });
 
-test('planejar: nada sem vagas, cheio, vagas baixadas, partida encerrada, depois do horário, vencida ou fila vazia', () => {
-  assert.deepEqual(L.planejarPromocao(jogo({ vagas: undefined }), AGORA), []);
+test('planejar: sem limite de vagas (o organizador tirou o limite com gente esperando), sobem todos da fila', () => {
+  assert.deepEqual(L.planejarPromocao(jogo({ vagas: undefined }), AGORA), ['a', 'b']);
+  assert.deepEqual(L.planejarPromocao(jogo({ vagas: undefined, status: 'encerrada' }), AGORA), []);
+  assert.deepEqual(L.planejarPromocao(jogo({ vagas: undefined }), Date.parse('2026-12-07T23:00:00Z')), [], 'depois do horário ninguém sobe');
+});
+
+test('planejar: nada cheio, vagas baixadas, partida encerrada, depois do horário, vencida ou fila vazia', () => {
   assert.deepEqual(L.planejarPromocao(jogo({ vagas: 2 }), AGORA), []);
   assert.deepEqual(L.planejarPromocao(jogo({ vagas: 2, confirmados: c(4) }), AGORA), []);
   assert.deepEqual(L.planejarPromocao(jogo({ status: 'encerrada' }), AGORA), []);

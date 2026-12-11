@@ -142,7 +142,7 @@ test('modelos: limite de 10 e conta indisponível não grava', async () => {
 });
 
 test('o app usa exatamente as mesmas peças', () => {
-  const app = path.resolve(root, '../../../../Documents/tugyn/src/shared/trofeu/desenhoTrofeu.ts');
+  const app = path.resolve(root, '../tugyn/src/shared/trofeu/desenhoTrofeu.ts');
   if (!fs.existsSync(app)) return; // fora da máquina de desenvolvimento
   const m = { exports: {} };
   new Function('module', 'exports', ts.transpileModule(fs.readFileSync(app, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText)(m, m.exports);

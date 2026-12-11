@@ -91,6 +91,21 @@ const statValido = (v: unknown): boolean =>
   v === undefined || (typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= MAX_STAT_POR_PARTIDA);
 const numero = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 
+const MES_FINANCEIRO = /^\d{4}-(0[1-9]|1[0-2])$/;
+const centavosValidos = (v: unknown): number => (typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 100000 ? v : 0);
+/**
+ * Valor da mensalidade NAQUELE mês: mudar o valor vale a partir do mês da mudança (`termosAnteriores` guarda o que valia
+ * até cada mês, chave = último mês em que valeu). Mesma regra de `termosDoMes` no app (financeiro/dominio.ts).
+ */
+export const mensalidadeDoMes = (cfg: Dados, mes: string): number => {
+  const termos = cfg.termosAnteriores;
+  if (termos && typeof termos === "object" && !Array.isArray(termos)) {
+    const ate = Object.keys(termos).filter((m) => MES_FINANCEIRO.test(m) && m >= mes).sort()[0];
+    if (ate) return centavosValidos(((termos as Dados)[ate] as Dados | null)?.mensalidade);
+  }
+  return centavosValidos(cfg.mensalidade);
+};
+
 /** Corpo da requisição → partida validada (lista normalizada como o app grava), ou o motivo da recusa. */
 export const parsePartidaEnviada = (body: Dados): { ok: true; value: PartidaEnviada } | Negado => {
   const recusa = (error: string): Negado => ({ ok: false, status: 400, code: "partida_invalida", error });
@@ -365,24 +380,34 @@ export const enviarPartida = async (db: Firestore, uid: string, enviada: Partida
       const gravado = recSnap.exists ? ((recSnap.data() ?? {}) as Dados) : null;
       const itensAntes = parseRecebimentos(gravado?.itens);
       const antes = itensAntes.ok && itensAntes.value ? itensAntes.value : [];
-      const membros = new Set([...(Array.isArray(turma.participantes) ? turma.participantes : []), turma.creatorId].filter(isSafeUid));
+      // Quem já tinha pagamento gravado nesta partida segue valendo numa correção, mesmo que tenha saído da turma depois
+      // (como os gols de quem saiu): o pagamento dele não some do caixa e a mensalidade dele pode ser desfeita.
+      const jaPagouNestaPartida = antes.map((r) => r.participanteId).filter(isSafeUid);
+      const membros = new Set([...(Array.isArray(turma.participantes) ? turma.participantes : []), turma.creatorId, ...jaPagouNestaPartida].filter(isSafeUid));
       const enviados = p.recebimentos as Recebimento[];
       const pedemMensal = [...new Set(enviados.filter((r) => r.tipo === "mensalidade" && r.participanteId && membros.has(r.participanteId)).map((r) => r.participanteId as string))];
       const tipos = await Promise.all(pedemMensal.map((id) => tx.get(db.doc(`turmas/${p.turmaId}/financeiroMembros/${id}`))));
       const mensalistas = new Set(pedemMensal.filter((_, i) => tipos[i].exists && (tipos[i].data() ?? {}).tipo === "mensalista"));
       const mes = diaDoJogo.slice(0, 7);
-      const recebimentos = normalizarRecebimentos(enviados, {
-        config: { mensalidade: centavos(cfg.mensalidade), diaria: centavos(cfg.diaria), convidado: centavos(cfg.convidado) },
+      const normalizados = normalizarRecebimentos(enviados, {
+        config: { mensalidade: mensalidadeDoMes(cfg, mes), diaria: centavos(cfg.diaria), convidado: centavos(cfg.convidado) },
         membros, mensalistas, mes, antes,
       });
-      const agoraMens = mensalidadesDaPartida(recebimentos);
       const chave = (m: { mes: string; participanteId: string }) => `${m.mes}_${m.participanteId}`;
-      const novas = new Set(agoraMens.map(chave));
-      const saem = [...new Set(mensalidadesDaPartida(antes).filter((m) => membros.has(m.participanteId)).map(chave))].filter((k) => !novas.has(k));
-      const todas = [...new Set([...agoraMens.map(chave), ...saem])];
       const mensRef = (k: string) => db.doc(`turmas/${p.turmaId}/mensalidades/${k}`);
+      const todas = [...new Set([...mensalidadesDaPartida(normalizados), ...mensalidadesDaPartida(antes)].map(chave))];
       const lidas = await Promise.all(todas.map((k) => tx.get(mensRef(k))));
       const mensalidades = new Map(todas.map((k, i) => [k, lidas[i].exists ? ((lidas[i].data() ?? {}) as Dados) : null]));
+      // Mensalidade do mês já paga por outro caminho (marcada à mão ou recebida em outra partida): não entra de novo no total
+      // desta partida, senão o caixa contaria o mesmo pagamento duas vezes.
+      const recebimentos = normalizados.filter((r) => {
+        if (r.tipo !== "mensalidade" || !r.participanteId || !r.mes) return true;
+        const atual = mensalidades.get(chave({ mes: r.mes, participanteId: r.participanteId }));
+        return !(atual?.pago === true && !(atual.origem === "partida" && atual.partidaId === p.partidaId));
+      });
+      const agoraMens = mensalidadesDaPartida(recebimentos);
+      const novas = new Set(agoraMens.map(chave));
+      const saem = [...new Set(mensalidadesDaPartida(antes).map(chave))].filter((k) => !novas.has(k));
       const assinatura = assinaturaRecebimentos(recebimentos);
       const assinaturaAntes = typeof gravado?.assinatura === "string" ? gravado.assinatura : assinaturaRecebimentos([]);
       const total = recebimentos.reduce((soma, r) => soma + r.valor, 0);

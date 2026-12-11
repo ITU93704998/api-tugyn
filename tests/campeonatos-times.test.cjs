@@ -641,7 +641,7 @@ test('vínculo 6: reenvio solta quem saiu; recusa e cancelamento antes do iníci
  await assert.rejects(S.cancelarInscricaoCT(z.db,'a',pedido(z.id,'a'),NOW),/fechado/);assert.ok(z.db.data.has(z.base+'/atletas/a'),'em andamento: vínculo mantido');
 });
 // As regras ficam em outro repositório: no GitHub Actions ele não existe (pula).
-const ARQUIVO_REGRAS=path.resolve(__dirname,'../../../teste-regras/firestore-rules/firestore.rules');
+const ARQUIVO_REGRAS=path.resolve(__dirname,'../../firestore-rules/firestore.rules');
 test('vínculo 7: gravação direta pelo app é negada pelas regras do Firestore',{skip:!fs.existsSync(ARQUIVO_REGRAS)&&'repositório das regras fora desta máquina'},()=>{
  const regras=fs.readFileSync(ARQUIVO_REGRAS,'utf8');
  assert.ok(regras.includes('match /campeonatosTimes/{documento=**} { allow read, write: if false; }'),'campeonatos (inclusive atletas e histórico) só pela API');

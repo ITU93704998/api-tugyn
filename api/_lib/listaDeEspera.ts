@@ -47,19 +47,20 @@ export const filaOrdenada = (espera: unknown): string[] =>
     .map((x) => x.id);
 
 /**
- * Quem sobe agora (na ordem). Nada se: sem vagas válidas, partida não aberta, já começou (horário do jogo) ou venceu
- * (`expiraEm`), sem vaga sobrando (inclusive com as vagas baixadas abaixo dos confirmados) ou fila vazia.
+ * Quem sobe agora (na ordem). Nada se: partida não aberta, já começou (horário do jogo) ou venceu (`expiraEm`), sem vaga
+ * sobrando (inclusive com as vagas baixadas abaixo dos confirmados) ou fila vazia. Sem limite de vagas (o organizador tirou
+ * o limite com gente esperando): sobem todos da fila, senão ficariam presos numa fila que nunca anda.
  * `membros` (participantes atuais da turma): quem saiu ou foi removido não sobe; o próximo da fila fica com a vaga.
  */
 export const planejarPromocao = (jogo: Dados, agoraMs: number, membros?: ReadonlySet<string>): string[] => {
   const vagas = vagasValidas(jogo.vagas);
-  if (vagas === null || jogo.status !== "aberta") return [];
+  if (jogo.status !== "aberta") return [];
   const inicio = inicioDoJogo(jogo.dia, jogo.horario);
   if (inicio !== null && agoraMs >= inicio) return [];
   const expira = ms(jogo.expiraEm);
   if (expira > 0 && agoraMs >= expira) return [];
   const confirmados = obj(jogo.confirmados);
-  const livres = vagas - Object.keys(confirmados).length;
+  const livres = vagas === null ? Infinity : vagas - Object.keys(confirmados).length;
   if (livres <= 0) return [];
   return filaOrdenada(jogo.espera)
     .filter((id) => !Object.prototype.hasOwnProperty.call(confirmados, id) && (!membros || membros.has(id)))
